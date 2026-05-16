@@ -2,6 +2,13 @@
 name = "gwrite-assistant"
 version = "0.1.0"
 edition = "2024"
+description = "A small GNOME desktop writing assistant powered by a local Ollama model"
+repository = "https://github.com/inogo/gwrite-assistant"
+homepage = "https://github.com/inogo/gwrite-assistant"
+license = "ISC"
+readme = "README.md"
+keywords = ["gnome", "writing", "ollama", "llm"]
+categories = ["gui"]
 
 [dependencies]
 adw = { version = "0.9.1", package = "libadwaita", features = ["v1_4"] }

@@ -31,7 +31,7 @@ pub fn run() -> glib::ExitCode {
     adw::init().expect("Failed to initialize libadwaita");
 
     let app = adw::Application::builder()
-        .application_id("com.isoshin.GwriteAssistant")
+        .application_id("io.github.inogo.GwriteAssistant")
         .build();
 
     let shared_config = Rc::new(RefCell::new(config));
