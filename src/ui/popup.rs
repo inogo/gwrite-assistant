@@ -8,6 +8,7 @@ use gtk::{gdk, glib};
 
 use crate::{
     config::AppConfig,
+    i18n::i18n,
     llm::{RewriteService, ollama::OllamaClient},
     model::RewriteVariant,
     services::clipboard,
@@ -30,7 +31,7 @@ struct RewriteController {
 pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     let window = adw::ApplicationWindow::builder()
         .application(app)
-        .title("Rewrite Selection")
+        .title(i18n("Rewrite Selection"))
         .default_width(620)
         .default_height(460)
         .build();
@@ -49,7 +50,7 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
 
     let header = adw::HeaderBar::new();
 
-    let status_label = gtk::Label::new(Some("Starting…"));
+    let status_label = gtk::Label::new(Some(&i18n("Starting…")));
     status_label.set_wrap(true);
     status_label.set_xalign(0.0);
 
@@ -81,9 +82,9 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
         .spacing(12)
         .build();
 
-    let regenerate_button = gtk::Button::with_label("Try again");
-    let settings_button = gtk::Button::with_label("Settings");
-    let close_button = gtk::Button::with_label("Close");
+    let regenerate_button = gtk::Button::with_label(&i18n("Try again"));
+    let settings_button = gtk::Button::with_label(&i18n("Settings"));
+    let close_button = gtk::Button::with_label(&i18n("Close"));
 
     button_box.append(&regenerate_button);
     button_box.append(&settings_button);
@@ -222,7 +223,7 @@ fn start_rewrite(controller: &RewriteController) {
             .as_deref()
             .unwrap_or(""),
     );
-    controller.status_label.set_label("Reading your text…");
+    controller.status_label.set_label(&i18n("Reading your text…"));
 
     let controller = controller.clone();
 
@@ -231,14 +232,14 @@ fn start_rewrite(controller: &RewriteController) {
             Ok(input) => {
                 if input.trim().is_empty() {
                     controller.status_label.set_label(
-                        "The copied text is blank. Select or copy some actual content first.",
+                        &i18n("The copied text is blank. Select or copy some actual content first."),
                     );
                     controller.regenerate_button.set_sensitive(true);
                     return;
                 }
 
                 controller.source_label.set_label(&input);
-                controller.status_label.set_label("Writing suggestions…");
+                controller.status_label.set_label(&i18n("Writing suggestions…"));
                 let config = controller.shared_config.borrow().clone();
                 let config_for_request = config.clone();
                 let result = gio::spawn_blocking(move || {
@@ -253,7 +254,7 @@ fn start_rewrite(controller: &RewriteController) {
                             controller.list_box.select_row(Some(&row));
                         }
                         controller.status_label.set_label(
-                            "Pick a suggestion — click it, press Enter, or use keys 1–5.",
+                            &i18n("Pick a suggestion — click it, press Enter, or use keys 1–5."),
                         );
                         *controller.variants.borrow_mut() = new_variants;
                     }
@@ -261,15 +262,15 @@ fn start_rewrite(controller: &RewriteController) {
                         controller.status_label.set_label(&err.user_message());
                         controller
                             .toast_overlay
-                            .add_toast(adw::Toast::new("Something went wrong."));
+                            .add_toast(adw::Toast::new(&i18n("Something went wrong.")));
                     }
                     Err(_) => {
                         controller
                             .status_label
-                            .set_label("Something went wrong. Please try again.");
+                            .set_label(&i18n("Something went wrong. Please try again."));
                         controller
                             .toast_overlay
-                            .add_toast(adw::Toast::new("Something went wrong."));
+                            .add_toast(adw::Toast::new(&i18n("Something went wrong.")));
                     }
                 }
 
@@ -342,10 +343,10 @@ fn accept_variant(
 ) {
     match clipboard::write_text(&variant.text) {
         Ok(()) => {
-            let notification = gio::Notification::new("Copied!");
-            notification.set_body(Some("Your rewritten text is ready to paste."));
+            let notification = gio::Notification::new(&i18n("Copied!"));
+            notification.set_body(Some(&i18n("Your rewritten text is ready to paste.")));
             app.send_notification(None, &notification);
-            toast_overlay.add_toast(adw::Toast::new("Copied!"));
+            toast_overlay.add_toast(adw::Toast::new(&i18n("Copied!")));
 
             // On Wayland the clipboard data is owned by the app process.
             // Hold the app alive briefly after the window closes so the

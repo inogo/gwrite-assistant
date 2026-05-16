@@ -3,7 +3,7 @@ use serde_json::json;
 use url::Url;
 
 use crate::{
-    config::AppConfig, error::AppError, llm::RewriteService, model::RewriteVariant,
+    config::AppConfig, error::AppError, i18n::i18n, llm::RewriteService, model::RewriteVariant,
     prompt::build_rewrite_prompt,
 };
 
@@ -57,7 +57,7 @@ fn extract_array(response: &str) -> Result<serde_json::Value, AppError> {
     }
 
     Err(AppError::Validation(
-        "The AI response was in an unexpected format. Please try again.".to_string(),
+        i18n("The AI response was in an unexpected format. Please try again."),
     ))
 }
 
@@ -107,7 +107,7 @@ impl OllamaClient {
 
         if variants.is_empty() {
             return Err(AppError::Validation(
-                "The AI didn't return any suggestions. Please try again.".to_string(),
+                i18n("The AI didn't return any suggestions. Please try again."),
             ));
         }
 
@@ -116,7 +116,7 @@ impl OllamaClient {
             .any(|variant| variant.text.trim().is_empty())
         {
             return Err(AppError::Validation(
-                "The AI returned an incomplete response. Please try again.".to_string(),
+                i18n("The AI returned an incomplete response. Please try again."),
             ));
         }
 

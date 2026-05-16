@@ -4,7 +4,7 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
-use crate::error::AppError;
+use crate::{error::AppError, i18n::i18n};
 
 const APP_QUALIFIER: &str = "com";
 const APP_ORGANIZATION: &str = "isoshin";
@@ -90,8 +90,7 @@ impl AppConfig {
             None
         } else {
             Some(
-                "Heads up: this server is not on your computer. Your text will be sent over the network."
-                    .to_string(),
+                i18n("Heads up: this server is not on your computer. Your text will be sent over the network."),
             )
         }
     }

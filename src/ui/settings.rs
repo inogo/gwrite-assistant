@@ -3,14 +3,14 @@ use std::{cell::RefCell, rc::Rc};
 use adw::prelude::*;
 use gtk::glib;
 
-use crate::{config::AppConfig, llm::ollama::OllamaClient};
+use crate::{config::AppConfig, i18n::i18n, llm::ollama::OllamaClient};
 
 pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     let current = shared_config.borrow().clone();
 
     let window = adw::ApplicationWindow::builder()
         .application(app)
-        .title("Settings")
+        .title(i18n("Settings"))
         .default_width(580)
         .build();
 
@@ -30,7 +30,7 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     let header = adw::HeaderBar::new();
 
     let intro = gtk::Label::new(Some(
-        "Connect to a local AI model and choose how your text gets rewritten. Everything stays on your computer.",
+        &i18n("Connect to a local AI model and choose how your text gets rewritten. Everything stays on your computer."),
     ));
     intro.set_wrap(true);
     intro.set_xalign(0.0);
@@ -41,26 +41,26 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
         .hexpand(true)
         .build();
 
-    let endpoint_label = gtk::Label::new(Some("Server address"));
+    let endpoint_label = gtk::Label::new(Some(&i18n("Server address")));
     endpoint_label.set_xalign(0.0);
     let endpoint_entry = gtk::Entry::builder()
         .hexpand(true)
         .text(&current.endpoint)
         .build();
 
-    let model_label = gtk::Label::new(Some("Model"));
+    let model_label = gtk::Label::new(Some(&i18n("Model")));
     model_label.set_xalign(0.0);
     let model_entry = gtk::Entry::builder()
         .hexpand(true)
         .text(&current.model)
         .build();
 
-    let variants_label = gtk::Label::new(Some("Suggestions"));
+    let variants_label = gtk::Label::new(Some(&i18n("Suggestions")));
     variants_label.set_xalign(0.0);
     let variants_spin = gtk::SpinButton::with_range(1.0, 5.0, 1.0);
     variants_spin.set_value(f64::from(current.variant_count));
 
-    let rewrite_mode_label = gtk::Label::new(Some("Style"));
+    let rewrite_mode_label = gtk::Label::new(Some(&i18n("Style")));
     rewrite_mode_label.set_xalign(0.0);
     let rewrite_mode_combo = gtk::ComboBoxText::new();
     for mode in ["clarity", "formal", "friendly", "shorter", "grammar"] {
@@ -91,9 +91,9 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
         .spacing(12)
         .build();
 
-    let save_button = gtk::Button::with_label("Save");
-    let test_button = gtk::Button::with_label("Check connection");
-    let close_button = gtk::Button::with_label("Close");
+    let save_button = gtk::Button::with_label(&i18n("Save"));
+    let test_button = gtk::Button::with_label(&i18n("Check connection"));
+    let close_button = gtk::Button::with_label(&i18n("Close"));
 
     button_box.append(&save_button);
     button_box.append(&test_button);
@@ -149,9 +149,9 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
             match config.save() {
                 Ok(()) => {
                     warning_label.set_label(config.endpoint_warning().as_deref().unwrap_or(""));
-                    status_label.set_label("Saved!");
+                    status_label.set_label(&i18n("Saved!"));
                     *shared_config.borrow_mut() = config;
-                    toast_overlay.add_toast(adw::Toast::new("Saved!"));
+                    toast_overlay.add_toast(adw::Toast::new(&i18n("Saved!")));
                 }
                 Err(err) => {
                     status_label.set_label(&err.user_message());
@@ -179,7 +179,7 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
                 return;
             }
 
-            status_label.set_label("Checking connection…");
+            status_label.set_label(&i18n("Checking connection…"));
             let endpoint = config.endpoint;
             let status_label_for_task = status_label.clone();
             glib::MainContext::default().spawn_local(async move {
@@ -187,7 +187,8 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
                     match gio::spawn_blocking(move || {
                         match OllamaClient::check_endpoint(&endpoint) {
                             Ok(count) => {
-                                format!("Connected! Found {count} model(s) installed.")
+                                i18n("Connected! Found {count} model(s) installed.")
+                                    .replace("{count}", &count.to_string())
                             }
                             Err(err) => err.user_message(),
                         }
@@ -195,7 +196,7 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
                     .await
                     {
                         Ok(message) => message,
-                        Err(_) => "Something went wrong. Please try again.".to_string(),
+                        Err(_) => i18n("Something went wrong. Please try again."),
                     };
 
                 status_label_for_task.set_label(&message);

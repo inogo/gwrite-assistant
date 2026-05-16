@@ -36,6 +36,7 @@ Keep a layered structure:
 - `src/app.rs`: startup and application lifecycle
 - `src/cli.rs`: command-line parsing
 - `src/config.rs`: config persistence and validation
+- `src/i18n.rs`: translation wrapper — all user-visible strings go through here
 - `src/prompt.rs`, `src/model.rs`, `src/error.rs`: core logic types
 - `src/llm/`: model backends and response parsing
 - `src/services/`: platform services such as clipboard access
@@ -50,6 +51,7 @@ Prefer keeping business logic out of GTK widgets when practical.
 - Keep UI code thin and move parsing, validation, and prompt logic into testable modules.
 - Avoid logging or persisting selected user text.
 - Warn clearly if text may leave the local machine.
+- Every user-visible string must be wrapped with `crate::i18n::i18n("…")`. This includes UI labels, button text, status messages, toast notifications, and error messages shown to the user. Log messages and internal string literals do not need wrapping.
 
 ## GTK And GNOME Notes
 

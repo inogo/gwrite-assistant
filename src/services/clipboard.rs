@@ -1,6 +1,6 @@
 use gtk::{gdk, prelude::*};
 
-use crate::error::AppError;
+use crate::{error::AppError, i18n::i18n};
 
 const TARGET: &str = "gwrite_assistant::services::clipboard";
 
@@ -22,7 +22,7 @@ pub async fn read_selected_text() -> Result<String, AppError> {
 
     log::warn!(target: TARGET, "Both primary selection and clipboard were empty");
     Err(AppError::Clipboard(
-        "No text found. Select some text or copy it first, then try again.".to_string(),
+        i18n("No text found. Select some text or copy it first, then try again."),
     ))
 }
 
