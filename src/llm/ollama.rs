@@ -3,8 +3,15 @@ use serde_json::json;
 use url::Url;
 
 use crate::{
-    config::AppConfig, error::AppError, i18n::i18n, llm::RewriteService, model::RewriteResult,
-    prompt::build_rewrite_prompt,
+    config::AppConfig,
+    error::AppError,
+    i18n::i18n,
+    llm::RewriteService,
+    model::RewriteResult,
+    prompt::{
+        build_rewrite_prompt, build_rewrite_retry_prompt, build_rewrite_system_prompt,
+        language_mismatch,
+    },
 };
 
 const TARGET: &str = "gwrite_assistant::llm::ollama";
@@ -79,6 +86,7 @@ struct OllamaTagsResponse {
 #[derive(Debug, Serialize)]
 struct OllamaGenerateRequest<'a> {
     model: &'a str,
+    system: &'static str,
     prompt: String,
     stream: bool,
 }
@@ -115,29 +123,21 @@ impl OllamaClient {
 
         Ok(result)
     }
-}
 
-impl RewriteService for OllamaClient {
-    fn rewrite(
-        &self,
-        input: &str,
-        rewrite_mode: &str,
-        config: &AppConfig,
-    ) -> Result<RewriteResult, AppError> {
-        let prompt = build_rewrite_prompt(input, rewrite_mode);
+    fn generate(config: &AppConfig, prompt: String) -> Result<String, AppError> {
         let url = Self::endpoint_url(&config.endpoint, "/api/generate")?;
         let payload = OllamaGenerateRequest {
             model: &config.model,
+            system: build_rewrite_system_prompt(),
             prompt,
             stream: false,
         };
 
         log::debug!(
             target: TARGET,
-            "POST {} — model={} style={} prompt_chars={}",
+            "POST {} — model={} prompt_chars={}",
             url,
             payload.model,
-            rewrite_mode,
             payload.prompt.len(),
         );
         log::trace!(target: TARGET, "Full prompt:\n{}", payload.prompt);
@@ -164,15 +164,69 @@ impl RewriteService for OllamaClient {
         );
         log::trace!(target: TARGET, "Raw response:\n{}", ollama_response.response);
 
-        let result = Self::parse_rewrite(&ollama_response.response);
+        Ok(ollama_response.response)
+    }
+}
+
+impl RewriteService for OllamaClient {
+    fn rewrite(
+        &self,
+        input: &str,
+        rewrite_mode: &str,
+        config: &AppConfig,
+    ) -> Result<RewriteResult, AppError> {
+        log::debug!(
+            target: TARGET,
+            "Rewrite request — model={} style={} input_chars={}",
+            config.model,
+            rewrite_mode,
+            input.len(),
+        );
+
+        let prompt = build_rewrite_prompt(input, rewrite_mode);
+        let response = Self::generate(config, prompt)?;
+        let result = Self::parse_rewrite(&response);
+
         match &result {
-            Ok(_) => log::info!(target: TARGET, "Parsed rewrite successfully"),
+            Ok(rewrite) if language_mismatch(input, &rewrite.text) => {
+                log::warn!(
+                    target: TARGET,
+                    "Rewrite changed the source language; retrying once with stricter prompt"
+                );
+                let retry_prompt = build_rewrite_retry_prompt(input, rewrite_mode);
+                match Self::generate(config, retry_prompt)
+                    .and_then(|retry_response| Self::parse_rewrite(&retry_response))
+                {
+                    Ok(retry) => {
+                        if language_mismatch(input, &retry.text) {
+                            log::warn!(
+                                target: TARGET,
+                                "Retry still changed the source language; returning retry result"
+                            );
+                        } else {
+                            log::info!(target: TARGET, "Retry preserved source language");
+                        }
+                        Ok(retry)
+                    }
+                    Err(err) => {
+                        log::warn!(
+                            target: TARGET,
+                            "Language-mismatch retry failed: {err}; returning first rewrite"
+                        );
+                        result
+                    }
+                }
+            }
+            Ok(_) => {
+                log::info!(target: TARGET, "Parsed rewrite successfully");
+                result
+            }
             Err(e) => {
                 log::warn!(target: TARGET, "Rewrite parsing failed: {e}");
-                log::debug!(target: TARGET, "Failing response body:\n{}", ollama_response.response);
+                log::debug!(target: TARGET, "Failing response body:\n{response}");
+                result
             }
         }
-        result
     }
 }
 
