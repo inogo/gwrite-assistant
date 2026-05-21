@@ -55,6 +55,13 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
 
     let header = adw::HeaderBar::new();
 
+    let settings_button = gtk::Button::builder()
+        .icon_name("emblem-system-symbolic")
+        .tooltip_text(i18n("Settings"))
+        .build();
+    settings_button.add_css_class("flat");
+    header.pack_end(&settings_button);
+
     let status_label = gtk::Label::new(Some(&i18n("Starting…")));
     status_label.set_wrap(true);
     status_label.set_xalign(0.0);
@@ -132,13 +139,8 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     let copy_button = gtk::Button::with_label(&i18n("Copy"));
     copy_button.set_sensitive(false);
 
-    let settings_button = gtk::Button::with_label(&i18n("Settings"));
-    let close_button = gtk::Button::with_label(&i18n("Close"));
-
     button_box.append(&rewrite_button);
     button_box.append(&copy_button);
-    button_box.append(&settings_button);
-    button_box.append(&close_button);
 
     content.append(&status_label);
     content.append(&warning_label);
@@ -240,11 +242,6 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
             }
         });
     }
-
-    close_button.connect_clicked({
-        let window = window.clone();
-        move |_| window.close()
-    });
 
     {
         let controller_state = controller_state.clone();
