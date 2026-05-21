@@ -18,11 +18,11 @@ use crate::{
 struct RewriteController {
     app: adw::Application,
     window: adw::ApplicationWindow,
-    style_combo: gtk::ComboBoxText,
+    style_dropdown: gtk::DropDown,
     source_view: gtk::TextView,
     result_view: gtk::TextView,
     status_label: gtk::Label,
-    warning_label: gtk::Label,
+    warning_banner: adw::Banner,
     toast_overlay: adw::ToastOverlay,
     copy_button: gtk::Button,
     rewrite_button: gtk::Button,
@@ -46,17 +46,17 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
 
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
+        .spacing(12)
         .margin_top(12)
         .margin_bottom(12)
-        .margin_start(12)
-        .margin_end(12)
+        .margin_start(18)
+        .margin_end(18)
         .build();
 
     let header = adw::HeaderBar::new();
 
     let settings_button = gtk::Button::builder()
-        .icon_name("emblem-system-symbolic")
+        .icon_name("preferences-system-symbolic")
         .tooltip_text(i18n("Settings"))
         .build();
     settings_button.add_css_class("flat");
@@ -66,10 +66,12 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     status_label.set_wrap(true);
     status_label.set_xalign(0.0);
 
-    let warning_label = gtk::Label::new(shared_config.borrow().endpoint_warning().as_deref());
-    warning_label.set_wrap(true);
-    warning_label.set_xalign(0.0);
-    warning_label.add_css_class("warning");
+    let warning_banner = adw::Banner::new("");
+    warning_banner.set_button_label(Some(&i18n("Settings")));
+    if let Some(text) = shared_config.borrow().endpoint_warning() {
+        warning_banner.set_title(&text);
+        warning_banner.set_revealed(true);
+    }
 
     let style_row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
@@ -79,19 +81,21 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     let style_label = gtk::Label::new(Some(&i18n("Style")));
     style_label.set_xalign(0.0);
 
-    let style_combo = gtk::ComboBoxText::new();
-    for mode in REWRITE_STYLES {
-        style_combo.append(Some(mode), mode);
-    }
-    style_combo.set_active_id(Some(&default_style));
-    style_combo.set_hexpand(true);
+    let style_dropdown = gtk::DropDown::from_strings(REWRITE_STYLES);
+    let default_idx = REWRITE_STYLES
+        .iter()
+        .position(|s| *s == default_style)
+        .unwrap_or(0);
+    style_dropdown.set_selected(default_idx as u32);
+    style_dropdown.set_hexpand(true);
 
     style_row.append(&style_label);
-    style_row.append(&style_combo);
+    style_row.append(&style_dropdown);
 
     let source_heading = gtk::Label::new(Some(&i18n("Your text")));
     source_heading.set_xalign(0.0);
     source_heading.add_css_class("heading");
+    source_heading.set_margin_bottom(6);
 
     let source_scroller = gtk::ScrolledWindow::builder()
         .hexpand(true)
@@ -111,12 +115,14 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     let result_heading = gtk::Label::new(Some(&i18n("Result")));
     result_heading.set_xalign(0.0);
     result_heading.add_css_class("heading");
+    result_heading.set_margin_bottom(6);
 
     let result_scroller = gtk::ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
         .min_content_height(120)
         .build();
+    result_scroller.add_css_class("card");
 
     let result_view = gtk::TextView::builder()
         .editable(false)
@@ -128,41 +134,42 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
         .build();
     result_scroller.set_child(Some(&result_view));
 
-    let button_box = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(12)
-        .build();
-
     let rewrite_button = gtk::Button::with_label(&i18n("Rewrite"));
     rewrite_button.add_css_class("suggested-action");
 
     let copy_button = gtk::Button::with_label(&i18n("Copy"));
     copy_button.set_sensitive(false);
 
-    button_box.append(&rewrite_button);
-    button_box.append(&copy_button);
+    let action_bar = gtk::ActionBar::new();
+    action_bar.pack_start(&rewrite_button);
+    action_bar.pack_end(&copy_button);
 
     content.append(&status_label);
-    content.append(&warning_label);
     content.append(&style_row);
     content.append(&source_heading);
     content.append(&source_scroller);
     content.append(&result_heading);
     content.append(&result_scroller);
-    content.append(&button_box);
+    let clamp = adw::Clamp::builder()
+        .maximum_size(600)
+        .child(&content)
+        .build();
+
     toolbar_view.add_top_bar(&header);
-    toolbar_view.set_content(Some(&content));
+    toolbar_view.add_top_bar(&warning_banner);
+    toolbar_view.set_content(Some(&clamp));
+    toolbar_view.add_bottom_bar(&action_bar);
     toast_overlay.set_child(Some(&toolbar_view));
     window.set_content(Some(&toast_overlay));
 
     let controller_state = RewriteController {
         app: app.clone(),
         window: window.clone(),
-        style_combo: style_combo.clone(),
+        style_dropdown: style_dropdown.clone(),
         source_view: source_view.clone(),
         result_view: result_view.clone(),
         status_label: status_label.clone(),
-        warning_label: warning_label.clone(),
+        warning_banner: warning_banner.clone(),
         toast_overlay: toast_overlay.clone(),
         copy_button: copy_button.clone(),
         rewrite_button: rewrite_button.clone(),
@@ -225,6 +232,14 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     }
 
     {
+        let app = app.clone();
+        let shared_config = shared_config.clone();
+        warning_banner.connect_button_clicked(move |_| {
+            super::settings::present(&app, shared_config.clone());
+        });
+    }
+
+    {
         let controller_state = controller_state.clone();
         rewrite_button.connect_clicked(move |_| {
             run_rewrite(&controller_state);
@@ -233,7 +248,7 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
 
     {
         let controller_state = controller_state.clone();
-        style_combo.connect_changed(move |_| {
+        style_dropdown.connect_selected_notify(move |_| {
             if !text_view_content(&controller_state.source_view)
                 .trim()
                 .is_empty()
@@ -269,19 +284,52 @@ fn set_text_view_content(view: &gtk::TextView, text: &str) {
     buffer.set_text(text);
 }
 
+fn set_endpoint_warning(banner: &adw::Banner, text: &str) {
+    if text.is_empty() {
+        banner.set_revealed(false);
+    } else {
+        banner.set_title(text);
+        banner.set_revealed(true);
+    }
+}
+
+fn set_status(label: &gtk::Label, text: &str, dim: bool) {
+    label.set_label(text);
+    if dim {
+        label.add_css_class("dim-label");
+    } else {
+        label.remove_css_class("dim-label");
+    }
+}
+
+fn update_button_emphasis(controller: &RewriteController) {
+    let has_result = controller.current_result.borrow().is_some();
+    if has_result {
+        controller
+            .rewrite_button
+            .remove_css_class("suggested-action");
+        controller.copy_button.add_css_class("suggested-action");
+    } else {
+        controller.rewrite_button.add_css_class("suggested-action");
+        controller.copy_button.remove_css_class("suggested-action");
+    }
+}
+
 fn clear_result_view(controller: &RewriteController) {
     controller.current_result.borrow_mut().take();
     set_text_view_content(&controller.result_view, "");
     controller.copy_button.set_sensitive(false);
+    update_button_emphasis(controller);
 }
 
 fn start_initial_load(controller: &RewriteController) {
     clear_result_view(controller);
     set_text_view_content(&controller.source_view, "");
     controller.rewrite_button.set_sensitive(false);
-    controller.style_combo.set_sensitive(false);
+    controller.style_dropdown.set_sensitive(false);
     controller.source_view.set_sensitive(false);
-    controller.warning_label.set_label(
+    set_endpoint_warning(
+        &controller.warning_banner,
         controller
             .shared_config
             .borrow()
@@ -289,9 +337,7 @@ fn start_initial_load(controller: &RewriteController) {
             .as_deref()
             .unwrap_or(""),
     );
-    controller
-        .status_label
-        .set_label(&i18n("Reading your text…"));
+    set_status(&controller.status_label, &i18n("Reading your text…"), false);
 
     let controller = controller.clone();
 
@@ -301,23 +347,28 @@ fn start_initial_load(controller: &RewriteController) {
                 if !input.trim().is_empty() {
                     set_text_view_content(&controller.source_view, &input);
                     controller.rewrite_button.set_sensitive(true);
-                    controller.style_combo.set_sensitive(true);
+                    controller.style_dropdown.set_sensitive(true);
                     controller.source_view.set_sensitive(true);
                     run_rewrite(&controller);
                     return;
                 }
-                controller.status_label.set_label(&i18n(
-                    "Edit your text, choose a style, then click Rewrite or press Ctrl+Enter.",
-                ));
+                set_status(
+                    &controller.status_label,
+                    &i18n("Edit your text, choose a style, then click Rewrite or press Ctrl+Enter."),
+                    false,
+                );
             }
             Err(err) => {
-                controller.status_label.set_label(&i18n(
-                    "Type or paste your text, choose a style, then click Rewrite or press Ctrl+Enter.",
-                ));
+                set_status(
+                    &controller.status_label,
+                    &i18n("Type or paste your text, choose a style, then click Rewrite or press Ctrl+Enter."),
+                    false,
+                );
                 controller
                     .toast_overlay
                     .add_toast(adw::Toast::new(&err.user_message()));
-                controller.warning_label.set_label(
+                set_endpoint_warning(
+                    &controller.warning_banner,
                     controller
                         .shared_config
                         .borrow()
@@ -329,16 +380,16 @@ fn start_initial_load(controller: &RewriteController) {
         }
 
         controller.rewrite_button.set_sensitive(true);
-        controller.style_combo.set_sensitive(true);
+        controller.style_dropdown.set_sensitive(true);
         controller.source_view.set_sensitive(true);
     });
 }
 
 fn active_style(controller: &RewriteController) -> String {
-    controller
-        .style_combo
-        .active_id()
-        .map(|mode| mode.to_string())
+    let idx = controller.style_dropdown.selected() as usize;
+    REWRITE_STYLES
+        .get(idx)
+        .map(|s| s.to_string())
         .unwrap_or_else(|| {
             controller
                 .shared_config
@@ -351,7 +402,7 @@ fn active_style(controller: &RewriteController) -> String {
 fn set_busy(controller: &RewriteController, busy: bool) {
     controller.rewriting.set(busy);
     controller.rewrite_button.set_sensitive(!busy);
-    controller.style_combo.set_sensitive(!busy);
+    controller.style_dropdown.set_sensitive(!busy);
     controller.source_view.set_sensitive(!busy);
     controller
         .copy_button
@@ -365,15 +416,17 @@ fn run_rewrite(controller: &RewriteController) {
 
     let input = text_view_content(&controller.source_view);
     if input.trim().is_empty() {
-        controller
-            .status_label
-            .set_label(&i18n("Enter some text to rewrite first."));
+        set_status(
+            &controller.status_label,
+            &i18n("Enter some text to rewrite first."),
+            false,
+        );
         return;
     }
 
     set_busy(controller, true);
     clear_result_view(controller);
-    controller.status_label.set_label(&i18n("Rewriting…"));
+    set_status(&controller.status_label, &i18n("Rewriting…"), false);
 
     let rewrite_mode = active_style(controller);
     let config = controller.shared_config.borrow().clone();
@@ -390,29 +443,35 @@ fn run_rewrite(controller: &RewriteController) {
             Ok(Ok(rewrite)) => {
                 set_text_view_content(&controller.result_view, &rewrite.text);
                 *controller.current_result.borrow_mut() = Some(rewrite.text);
-                controller
-                    .status_label
-                    .set_label(&i18n("Ready — copy the result or try another style."));
+                update_button_emphasis(&controller);
+                set_status(
+                    &controller.status_label,
+                    &i18n("Ready — copy the result or try another style."),
+                    true,
+                );
             }
             Ok(Err(err)) => {
-                controller.status_label.set_label(&err.user_message());
+                set_status(&controller.status_label, &err.user_message(), false);
                 controller
                     .toast_overlay
                     .add_toast(adw::Toast::new(&i18n("Something went wrong.")));
             }
             Err(_) => {
-                controller
-                    .status_label
-                    .set_label(&i18n("Something went wrong. Please try again."));
+                set_status(
+                    &controller.status_label,
+                    &i18n("Something went wrong. Please try again."),
+                    false,
+                );
                 controller
                     .toast_overlay
                     .add_toast(adw::Toast::new(&i18n("Something went wrong.")));
             }
         }
 
-        controller
-            .warning_label
-            .set_label(config.endpoint_warning().as_deref().unwrap_or(""));
+        set_endpoint_warning(
+            &controller.warning_banner,
+            config.endpoint_warning().as_deref().unwrap_or(""),
+        );
         set_busy(&controller, false);
     });
 }

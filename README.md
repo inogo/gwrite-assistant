@@ -15,7 +15,7 @@ The app is designed for local-only use by default and warns when the configured 
 
 ## Current Status
 
-Implemented today:
+Implemented:
 
 - Native GTK/libadwaita application shell
 - Settings window
@@ -23,7 +23,10 @@ Implemented today:
 - Clipboard and primary-selection reading
 - Ollama integration over local HTTP
 - Structured JSON parsing for a single rewrite result
-- Rewrite popup with style selector and keyboard shortcuts
+- Rewrite popup with `gtk::DropDown` style selector and keyboard shortcuts
+- `adw::Banner` endpoint warning that collapses when not needed
+- `gtk::ActionBar` bottom toolbar with dynamic button emphasis
+- `adw::Clamp` content width constraint for comfortable reading
 - Local config persistence
 - Focused unit tests for prompt, parsing, config validation, and CLI behavior
 
@@ -34,12 +37,29 @@ Not implemented yet:
 - `llama.cpp` backend support
 - Packaging metadata such as a desktop file and icon
 
+## Supported Distributions
+
+Requires **libadwaita ≥ 1.5 / GNOME 46** at runtime.
+
+| Distribution | Minimum version |
+|---|---|
+| Fedora | 40+ |
+| Ubuntu | 24.04 LTS+ |
+
+Ubuntu 22.04 LTS (libadwaita 1.0) and Pop!_OS 22.04 are not supported.
+
 ## Prerequisites
 
-Fedora 44 packages used for development:
+Fedora packages (tested on Fedora 44):
 
 ```bash
-sudo dnf install gtk4-devel libadwaita-devel glib2-devel meson
+sudo dnf install gtk4-devel libadwaita-devel glib2-devel
+```
+
+Ubuntu 24.04 LTS packages:
+
+```bash
+sudo apt install libgtk-4-dev libadwaita-1-dev
 ```
 
 Rust toolchain:

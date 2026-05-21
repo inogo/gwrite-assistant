@@ -11,7 +11,7 @@ keywords = ["gnome", "writing", "ollama", "llm"]
 categories = ["gui"]
 
 [dependencies]
-adw = { version = "0.9.1", package = "libadwaita", features = ["v1_4"] }
+adw = { version = "0.9.1", package = "libadwaita", features = ["v1_5"] }
 directories = "6.0.0"
 env_logger = "0.11.10"
 gio = "0.22.6"

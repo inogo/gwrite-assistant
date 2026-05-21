@@ -58,10 +58,42 @@ Prefer keeping business logic out of GTK widgets when practical.
 - GTK UI work should stay on the main thread.
 - Use background work only for blocking operations such as HTTP calls.
 - Clipboard behavior varies across applications and Wayland sessions, so preserve the current fallback behavior:
-  - primary selection first
-  - clipboard second
-  - instruct the user to copy manually if needed
+ - primary selection first
+ - clipboard second
+ - instruct the user to copy manually if needed
 - Do not add direct text injection into other apps unless explicitly requested.
+
+### Platform Requirements
+
+- Minimum libadwaita 1.5 (GNOME 46 / Ubuntu 24.04 LTS). Keep `features = ["v1_5"]` in
+  `Cargo.toml` and do not introduce APIs above that floor without explicit justification.
+- Supported distributions: Fedora 40+, Ubuntu 24.04 LTS+.
+- Ubuntu 22.04 LTS and Pop!_OS 22.04 are not supported (libadwaita 1.0, incompatible).
+
+### GNOME HIG Widget Preferences
+
+Decisions made during a UI audit. Do not regress these without a deliberate reason.
+
+- Use `gtk::DropDown` (not `gtk::ComboBoxText`, which is a GTK 3 carry-over and
+  deprecated in GTK 4).
+- Use `adw::Banner` for persistent alerts such as the non-localhost endpoint warning.
+  Call `set_revealed(false)` to hide it — a `gtk::Label` with an empty string still
+  occupies vertical space.
+- Place action buttons in a `gtk::ActionBar` passed to
+  `AdwToolbarView::add_bottom_bar()`, not in a plain `gtk::Box` appended to the content
+  area. For a focused utility window like the rewrite popup, actions belong at the bottom,
+  not in the header bar.
+- The `suggested-action` CSS class should follow workflow state: mark the next natural
+  action, not the first button constructed. Remove it from buttons that represent a
+  completed step.
+- Apply the `dim-label` CSS class only to confirmatory or idle status text such as
+  "Ready — …". Never dim instruction text or error messages.
+- Use `adw::Clamp` (maximum_size 600) around content in utility windows to prevent
+  edge-to-edge stretching at wider window sizes.
+- Use the `card` Adwaita CSS class to visually distinguish read-only output panels from
+  editable input areas.
+- Use `preferences-system-symbolic` for settings access buttons. `emblem-system-symbolic`
+  is an emblem icon for file overlays, not a UI control.
 
 ## Current Product Boundaries
 
