@@ -8,8 +8,8 @@ The current MVP focuses on a privacy-first local workflow:
 2. Run `gwrite-assistant --rewrite-selection`.
 3. The app reads the primary selection or clipboard.
 4. It sends the text to a local Ollama endpoint.
-5. It shows several rewrite variants in a native popup.
-6. You choose one, and the app copies it back to the clipboard.
+5. It shows one rewritten version in a native popup with editable source text.
+6. You edit the text, pick a style, rewrite, and copy the result to the clipboard.
 
 The app is designed for local-only use by default and warns when the configured endpoint is not `localhost`.
 
@@ -22,8 +22,8 @@ Implemented today:
 - `--rewrite-selection` CLI mode
 - Clipboard and primary-selection reading
 - Ollama integration over local HTTP
-- Structured JSON parsing for rewrite variants
-- Popup chooser with keyboard shortcuts
+- Structured JSON parsing for a single rewrite result
+- Rewrite popup with style selector and keyboard shortcuts
 - Local config persistence
 - Focused unit tests for prompt, parsing, config validation, and CLI behavior
 
@@ -72,10 +72,10 @@ cargo run -- --rewrite-selection
 
 - The app tries the primary selection first.
 - If that is unavailable, it falls back to the regular clipboard.
-- It sends the selected text to Ollama with a prompt that asks for strict JSON output.
-- The UI shows the returned variants.
-- You can activate a choice with the mouse, `Enter`, or number keys `1` through `5`.
-- The selected variant is copied to the clipboard and the app shows a paste notification.
+- It pre-fills the rewrite window from the primary selection or clipboard when available, and rewrites automatically if text was found.
+- You can edit the text directly in the popup, choose a style (clarity, formal, friendly, shorter, grammar), and click **Rewrite** or press `Ctrl+Enter`. Changing the style triggers a new rewrite.
+- The UI shows the rewrite below your text.
+- **Copy** copies the result to the clipboard and shows a paste notification.
 
 If no selection is available, copy the text first and try again.
 
@@ -85,8 +85,7 @@ The settings UI currently stores:
 
 - Ollama endpoint
 - model name
-- variant count
-- default rewrite mode
+- default rewrite style
 
 The config file is stored in the standard XDG config directory for the app.
 
@@ -94,8 +93,7 @@ Example defaults:
 
 - Endpoint: `http://localhost:11434`
 - Model: `mistral:latest`
-- Variants: `4`
-- Rewrite mode: `clarity`
+- Default style: `clarity`
 
 ## Development Commands
 
@@ -123,7 +121,7 @@ src/
   services/
     clipboard.rs       clipboard and primary-selection access
   ui/
-    popup.rs           rewrite popup and selection UI
+    popup.rs           rewrite popup with style selector
     settings.rs        settings window
 ```
 

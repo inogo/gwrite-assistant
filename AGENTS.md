@@ -10,9 +10,9 @@ Its MVP is intentionally narrow:
 
 - read selected text from primary selection or clipboard
 - send it to a local Ollama endpoint
-- parse structured rewrite variants
-- show a small native chooser
-- copy the selected result back to the clipboard
+- parse a single structured rewrite result
+- show a small native rewrite window with a style selector
+- copy the result back to the clipboard
 
 Keep the app local-first, privacy-conscious, and simple.
 

@@ -14,7 +14,6 @@ const APP_NAME: &str = "gwrite-assistant";
 pub struct AppConfig {
     pub endpoint: String,
     pub model: String,
-    pub variant_count: u8,
     pub default_rewrite_mode: String,
 }
 
@@ -23,7 +22,6 @@ impl Default for AppConfig {
         Self {
             endpoint: "http://localhost:11434".to_string(),
             model: "mistral:latest".to_string(),
-            variant_count: 4,
             default_rewrite_mode: "clarity".to_string(),
         }
     }
@@ -70,12 +68,6 @@ impl AppConfig {
             ));
         }
 
-        if !(1..=5).contains(&self.variant_count) {
-            return Err(AppError::Validation(
-                "Variant count must be between 1 and 5.".to_string(),
-            ));
-        }
-
         if self.default_rewrite_mode.trim().is_empty() {
             return Err(AppError::Validation(
                 "Default rewrite mode cannot be empty.".to_string(),
@@ -89,9 +81,9 @@ impl AppConfig {
         if is_local_endpoint(&self.endpoint) {
             None
         } else {
-            Some(
-                i18n("Heads up: this server is not on your computer. Your text will be sent over the network."),
-            )
+            Some(i18n(
+                "Heads up: this server is not on your computer. Your text will be sent over the network.",
+            ))
         }
     }
 
@@ -140,9 +132,9 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_variant_count() {
+    fn rejects_empty_rewrite_mode() {
         let config = AppConfig {
-            variant_count: 6,
+            default_rewrite_mode: "   ".to_string(),
             ..AppConfig::default()
         };
 

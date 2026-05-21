@@ -3,14 +3,14 @@ use serde_json::json;
 use url::Url;
 
 use crate::{
-    config::AppConfig, error::AppError, i18n::i18n, llm::RewriteService, model::RewriteVariant,
+    config::AppConfig, error::AppError, i18n::i18n, llm::RewriteService, model::RewriteResult,
     prompt::build_rewrite_prompt,
 };
 
 const TARGET: &str = "gwrite_assistant::llm::ollama";
 
 /// Strip markdown code fences that some models emit around JSON even when
-/// not asked to (e.g. ```json\n[...]\n```).
+/// not asked to (e.g. ```json\n{...}\n```).
 fn strip_code_fences(s: &str) -> &str {
     let s = s.trim();
     let s = s.strip_prefix("```json").unwrap_or(s);
@@ -19,46 +19,48 @@ fn strip_code_fences(s: &str) -> &str {
     s.trim()
 }
 
-/// Parse `response` as a JSON array of variants, tolerating several common
-/// model formatting mistakes:
-///
-/// - Markdown code fences wrapping the JSON.
-/// - The array wrapped in an outer object, e.g. `{"variants":[...]}`.
-/// - A single bare object when only one variant was expected,
-///   e.g. `{"style":"clarity","text":"..."}`.
-fn extract_array(response: &str) -> Result<serde_json::Value, AppError> {
+fn text_from_object(obj: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    obj.get("text")
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
+}
+
+/// Normalize common model formatting mistakes into a single rewrite object.
+fn extract_rewrite_object(response: &str) -> Result<serde_json::Value, AppError> {
     let cleaned = strip_code_fences(response);
     let value: serde_json::Value = serde_json::from_str(cleaned)?;
 
-    if value.is_array() {
-        return Ok(value);
-    }
-
     if let Some(obj) = value.as_object() {
-        // Wrapped array: {"variants": [...]}
+        if text_from_object(obj).is_some() {
+            return Ok(value);
+        }
+
         for (key, field) in obj {
-            if field.is_array() {
+            if let Some(array) = field.as_array()
+                && let Some(first) = array.first()
+            {
                 log::warn!(
                     target: TARGET,
-                    "Model wrapped the array in an object under key \"{key}\"; unwrapping automatically."
+                    "Model wrapped the rewrite in an array under key \"{key}\"; using the first item."
                 );
-                return Ok(field.clone());
+                return Ok(first.clone());
             }
-        }
-
-        // Single bare object: {"style":"clarity","text":"..."} — wrap it.
-        if obj.contains_key("style") && obj.contains_key("text") {
-            log::warn!(
-                target: TARGET,
-                "Model returned a single object instead of an array; wrapping it automatically."
-            );
-            return Ok(serde_json::Value::Array(vec![value]));
         }
     }
 
-    Err(AppError::Validation(
-        i18n("The AI response was in an unexpected format. Please try again."),
-    ))
+    if let Some(array) = value.as_array()
+        && let Some(first) = array.first()
+    {
+        log::warn!(
+            target: TARGET,
+            "Model returned an array instead of a single object; using the first item."
+        );
+        return Ok(first.clone());
+    }
+
+    Err(AppError::Validation(i18n(
+        "The AI response was in an unexpected format. Please try again.",
+    )))
 }
 
 #[derive(Default)]
@@ -101,33 +103,28 @@ impl OllamaClient {
         Ok(tags.models.len())
     }
 
-    pub fn parse_variants(response: &str) -> Result<Vec<RewriteVariant>, AppError> {
-        let raw = extract_array(response)?;
-        let variants = serde_json::from_value::<Vec<RewriteVariant>>(raw)?;
+    pub fn parse_rewrite(response: &str) -> Result<RewriteResult, AppError> {
+        let raw = extract_rewrite_object(response)?;
+        let result = serde_json::from_value::<RewriteResult>(raw)?;
 
-        if variants.is_empty() {
-            return Err(AppError::Validation(
-                i18n("The AI didn't return any suggestions. Please try again."),
-            ));
+        if result.text.trim().is_empty() {
+            return Err(AppError::Validation(i18n(
+                "The AI returned an incomplete response. Please try again.",
+            )));
         }
 
-        if variants
-            .iter()
-            .any(|variant| variant.text.trim().is_empty())
-        {
-            return Err(AppError::Validation(
-                i18n("The AI returned an incomplete response. Please try again."),
-            ));
-        }
-
-        Ok(variants)
+        Ok(result)
     }
 }
 
 impl RewriteService for OllamaClient {
-    fn rewrite(&self, input: &str, config: &AppConfig) -> Result<Vec<RewriteVariant>, AppError> {
-        let prompt =
-            build_rewrite_prompt(input, &config.default_rewrite_mode, config.variant_count);
+    fn rewrite(
+        &self,
+        input: &str,
+        rewrite_mode: &str,
+        config: &AppConfig,
+    ) -> Result<RewriteResult, AppError> {
+        let prompt = build_rewrite_prompt(input, rewrite_mode);
         let url = Self::endpoint_url(&config.endpoint, "/api/generate")?;
         let payload = OllamaGenerateRequest {
             model: &config.model,
@@ -137,11 +134,10 @@ impl RewriteService for OllamaClient {
 
         log::debug!(
             target: TARGET,
-            "POST {} — model={} mode={} variants={} prompt_chars={}",
+            "POST {} — model={} style={} prompt_chars={}",
             url,
             payload.model,
-            config.default_rewrite_mode,
-            config.variant_count,
+            rewrite_mode,
             payload.prompt.len(),
         );
         log::trace!(target: TARGET, "Full prompt:\n{}", payload.prompt);
@@ -168,15 +164,15 @@ impl RewriteService for OllamaClient {
         );
         log::trace!(target: TARGET, "Raw response:\n{}", ollama_response.response);
 
-        let variants = Self::parse_variants(&ollama_response.response);
-        match &variants {
-            Ok(v) => log::info!(target: TARGET, "Parsed {} variant(s) successfully", v.len()),
+        let result = Self::parse_rewrite(&ollama_response.response);
+        match &result {
+            Ok(_) => log::info!(target: TARGET, "Parsed rewrite successfully"),
             Err(e) => {
-                log::warn!(target: TARGET, "Variant parsing failed: {e}");
+                log::warn!(target: TARGET, "Rewrite parsing failed: {e}");
                 log::debug!(target: TARGET, "Failing response body:\n{}", ollama_response.response);
             }
         }
-        variants
+        result
     }
 }
 
@@ -185,59 +181,56 @@ mod tests {
     use super::OllamaClient;
 
     #[test]
-    fn parses_valid_variants() {
-        let variants =
-            OllamaClient::parse_variants(r#"[{"style":"clarity","text":"Hello there"}]"#).unwrap();
+    fn parses_text_only_object() {
+        let result = OllamaClient::parse_rewrite(r#"{"text":"Hello there"}"#).unwrap();
+        assert_eq!(result.text, "Hello there");
+    }
 
-        assert_eq!(variants.len(), 1);
-        assert_eq!(variants[0].style, "clarity");
+    #[test]
+    fn parses_style_and_text_object() {
+        let result =
+            OllamaClient::parse_rewrite(r#"{"style":"clarity","text":"Hello there"}"#).unwrap();
+        assert_eq!(result.text, "Hello there");
     }
 
     #[test]
     fn unwraps_object_wrapped_array() {
-        let variants = OllamaClient::parse_variants(
+        let result = OllamaClient::parse_rewrite(
             r#"{"variants":[{"style":"clarity","text":"Hello there"}]}"#,
         )
         .unwrap();
-
-        assert_eq!(variants.len(), 1);
-        assert_eq!(variants[0].style, "clarity");
+        assert_eq!(result.text, "Hello there");
     }
 
     #[test]
-    fn wraps_single_bare_object() {
-        let variants =
-            OllamaClient::parse_variants(r#"{"style":"clarity","text":"Hello there"}"#).unwrap();
-
-        assert_eq!(variants.len(), 1);
-        assert_eq!(variants[0].style, "clarity");
+    fn uses_first_item_from_top_level_array() {
+        let result =
+            OllamaClient::parse_rewrite(r#"[{"text":"Hello there"},{"text":"Other"}]"#).unwrap();
+        assert_eq!(result.text, "Hello there");
     }
 
     #[test]
     fn strips_markdown_code_fences() {
-        let variants = OllamaClient::parse_variants(
-            "```json\n[{\"style\":\"clarity\",\"text\":\"Hello there\"}]\n```",
-        )
-        .unwrap();
-
-        assert_eq!(variants.len(), 1);
+        let result =
+            OllamaClient::parse_rewrite("```json\n{\"text\":\"Hello there\"}\n```").unwrap();
+        assert_eq!(result.text, "Hello there");
     }
 
     #[test]
-    fn rejects_object_with_no_array_field() {
-        let err = OllamaClient::parse_variants(r#"{"unrelated":"value"}"#).unwrap_err();
+    fn rejects_object_with_no_text_field() {
+        let err = OllamaClient::parse_rewrite(r#"{"unrelated":"value"}"#).unwrap_err();
         assert!(err.to_string().contains("unexpected format"));
     }
 
     #[test]
-    fn rejects_empty_variant_list() {
-        let err = OllamaClient::parse_variants("[]").unwrap_err();
-        assert!(err.to_string().contains("didn't return any suggestions"));
+    fn rejects_empty_text() {
+        let err = OllamaClient::parse_rewrite(r#"{"text":"   "}"#).unwrap_err();
+        assert!(err.to_string().contains("incomplete response"));
     }
 
     #[test]
     fn rejects_malformed_json() {
-        let err = OllamaClient::parse_variants("not-json").unwrap_err();
+        let err = OllamaClient::parse_rewrite("not-json").unwrap_err();
         assert!(err.to_string().contains("Unexpected response format"));
     }
 

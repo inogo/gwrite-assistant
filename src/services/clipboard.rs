@@ -21,9 +21,9 @@ pub async fn read_selected_text() -> Result<String, AppError> {
     }
 
     log::warn!(target: TARGET, "Both primary selection and clipboard were empty");
-    Err(AppError::Clipboard(
-        i18n("No text found. Select some text or copy it first, then try again."),
-    ))
+    Err(AppError::Clipboard(i18n(
+        "No text found. Select some text or copy it first, then try again.",
+    )))
 }
 
 pub fn write_text(text: &str) -> Result<(), AppError> {

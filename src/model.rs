@@ -1,21 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+pub const REWRITE_STYLES: &[&str] = &["clarity", "formal", "friendly", "shorter", "grammar"];
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-pub struct RewriteVariant {
-    pub style: String,
+pub struct RewriteResult {
     pub text: String,
-}
-
-impl RewriteVariant {
-    pub fn preview(&self) -> String {
-        const LIMIT: usize = 180;
-
-        if self.text.chars().count() <= LIMIT {
-            return self.text.clone();
-        }
-
-        let mut preview = self.text.chars().take(LIMIT).collect::<String>();
-        preview.push_str("...");
-        preview
-    }
 }
