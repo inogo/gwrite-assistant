@@ -10,11 +10,17 @@ const APP_QUALIFIER: &str = "com";
 const APP_ORGANIZATION: &str = "isoshin";
 const APP_NAME: &str = "gwrite-assistant";
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+fn default_temperature() -> f64 {
+    0.2
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct AppConfig {
     pub endpoint: String,
     pub model: String,
     pub default_rewrite_mode: String,
+    #[serde(default = "default_temperature")]
+    pub temperature: f64,
 }
 
 impl Default for AppConfig {
@@ -23,6 +29,7 @@ impl Default for AppConfig {
             endpoint: "http://localhost:11434".to_string(),
             model: "mistral:latest".to_string(),
             default_rewrite_mode: "clarity".to_string(),
+            temperature: default_temperature(),
         }
     }
 }
@@ -71,6 +78,12 @@ impl AppConfig {
         if self.default_rewrite_mode.trim().is_empty() {
             return Err(AppError::Validation(
                 "Default rewrite mode cannot be empty.".to_string(),
+            ));
+        }
+
+        if !(0.0..=2.0).contains(&self.temperature) {
+            return Err(AppError::Validation(
+                "Temperature must be between 0.0 and 2.0.".to_string(),
             ));
         }
 
@@ -138,6 +151,24 @@ mod tests {
             ..AppConfig::default()
         };
 
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn accepts_valid_temperature() {
+        let config = AppConfig {
+            temperature: 0.2,
+            ..AppConfig::default()
+        };
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_temperature_out_of_range() {
+        let config = AppConfig {
+            temperature: 2.5,
+            ..AppConfig::default()
+        };
         assert!(config.validate().is_err());
     }
 }

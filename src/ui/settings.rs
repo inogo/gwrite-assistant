@@ -215,5 +215,6 @@ fn build_config(
             .get(idx)
             .map(|s| s.to_string())
             .unwrap_or_else(|| "clarity".to_string()),
+        ..AppConfig::default()
     }
 }

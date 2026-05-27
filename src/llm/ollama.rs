@@ -30,11 +30,18 @@ struct OllamaTagsResponse {
 }
 
 #[derive(Debug, Serialize)]
+struct OllamaOptions {
+    temperature: f64,
+    stop: Vec<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
 struct OllamaGenerateRequest<'a> {
     model: &'a str,
     system: &'static str,
     prompt: String,
     stream: bool,
+    options: OllamaOptions,
 }
 
 impl OllamaClient {
@@ -59,15 +66,19 @@ impl OllamaClient {
 
     /// Extract the rewritten text from a model response.
     ///
-    /// Three extraction strategies are tried in order:
+    /// Four extraction strategies are tried in order:
     ///
     /// 1. **Normal**: content between `<rewrite>` and `</rewrite>`. Uses `rfind` for the
     ///    closing tag so any stray `</rewrite>` inside the content resolves correctly.
     ///
-    /// 2. **Inverted**: the model wrote the text first and appended the tags afterwards
+    /// 2. **Open-tag-only**: only `<rewrite>` is present — the stop sequence consumed
+    ///    `</rewrite>` before the model emitted it. This is the expected path when stop
+    ///    sequences are active. Content after the opening tag is returned directly.
+    ///
+    /// 3. **Inverted**: the model wrote the text first and appended the tags afterwards
     ///    (e.g. `text</rewrite><rewrite>`). Extract everything before the first `</rewrite>`.
     ///
-    /// 3. **Raw fallback**: no tags at all — use the entire trimmed response.
+    /// 4. **Raw fallback**: no tags at all — use the entire trimmed response.
     pub fn parse_rewrite(response: &str) -> Result<RewriteResult, AppError> {
         let open_pos = response.find(REWRITE_OPEN);
         let close_pos = response.rfind(REWRITE_CLOSE);
@@ -83,6 +94,15 @@ impl OllamaClient {
                 )));
             }
             return Ok(RewriteResult { text });
+        }
+
+        // Open-tag-only case: the stop sequence consumed </rewrite> so it is absent.
+        // This is the normal path when stop sequences are active.
+        if let Some(s) = open_pos {
+            let text = response[s + REWRITE_OPEN.len()..].trim().to_string();
+            if !text.is_empty() {
+                return Ok(RewriteResult { text });
+            }
         }
 
         // Inverted case: text</rewrite><rewrite>
@@ -122,6 +142,10 @@ impl OllamaClient {
             system: build_rewrite_system_prompt(),
             prompt,
             stream: false,
+            options: OllamaOptions {
+                temperature: config.temperature,
+                stop: vec![REWRITE_CLOSE],
+            },
         };
 
         log::debug!(
@@ -295,10 +319,10 @@ mod tests {
     }
 
     #[test]
-    fn falls_back_when_only_open_tag_present() {
-        // No closing tag — treated as plain text by the fallback path.
+    fn extracts_content_when_only_open_tag_present() {
+        // No closing tag — normal outcome when the stop sequence consumed </rewrite>.
         let result = OllamaClient::parse_rewrite("<rewrite>no closing tag").unwrap();
-        assert_eq!(result.text, "<rewrite>no closing tag");
+        assert_eq!(result.text, "no closing tag");
     }
 
     #[test]
