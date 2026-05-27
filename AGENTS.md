@@ -36,8 +36,14 @@ Keep a layered structure:
 - `src/app.rs`: startup and application lifecycle
 - `src/cli.rs`: command-line parsing
 - `src/config.rs`: config persistence and validation
+- `src/defaults.rs`: hardcoded constants — app identity, default config values, and model
+  sampling parameters (`temperature`, `top_p`, `top_k`, `num_predict` bounds). Single
+  source of truth for tuneable values that are not exposed to the user.
 - `src/i18n.rs`: translation wrapper — all user-visible strings go through here
 - `src/prompt.rs`, `src/model.rs`, `src/error.rs`: core logic types
+- `src/prompt_content.rs`: all LLM prompt strings as named `pub const` values — system
+  prompt, style descriptions (`STYLE_*`), language-guard instructions (`LANG_*`), and
+  the user prompt template (`USER_PROMPT`). Edit prompt wording here, not in `prompt.rs`.
 - `src/llm/`: model backends and response parsing
 - `src/services/`: platform services such as clipboard access
 - `src/ui/`: GTK/libadwaita widgets and interaction glue
@@ -139,14 +145,29 @@ These decisions are intentional. Do not regress them without a deliberate reason
 ### Output format: XML tags, not JSON
 
 `OllamaClient::parse_rewrite` extracts the rewritten text between `<rewrite>` and
-`</rewrite>` tags using `find`/`rfind`. This is more robust than JSON for small models
-because:
+`</rewrite>` tags. This is more robust than JSON for small models because:
 
 - No character escaping is required — quotes, backslashes, and newlines are verbatim.
 - Models follow XML-tag instructions more reliably than JSON schema constraints.
-- `rfind` for the closing tag gracefully handles any stray `</rewrite>` in the content.
 
 Do not revert to JSON output parsing.
+
+### Stop sequence
+
+`</rewrite>` is registered as a stop sequence in every Ollama request. The model stops
+generating as soon as it would emit the closing tag, so the tag itself is absent from the
+response. This prevents trailing commentary and reduces token waste.
+
+Because the stop token is consumed, `parse_rewrite` uses four extraction strategies in
+order:
+
+1. **Normal** — both `<rewrite>` and `</rewrite>` present. `rfind` is used for the
+   closing tag, so a stray `</rewrite>` inside the content still resolves correctly.
+2. **Open-tag-only** — only `<rewrite>` present. This is the expected path when the stop
+   sequence is active. Content after the opening tag is returned directly.
+3. **Inverted** — `</rewrite>` appears without a preceding `<rewrite>`. Extract
+   everything before the first closing tag.
+4. **Raw fallback** — no tags at all. Return the entire trimmed response.
 
 ### Prompt structure
 
@@ -163,8 +184,13 @@ commentary. Do not remove them.
 ### Input delimiter: `<source_text>` tags
 
 User-provided text is embedded inside `<source_text>…</source_text>` tags in the prompt
-and labelled as **DATA** throughout. Any literal `</source_text>` in the source text is
-neutralised by `sanitize_input` before embedding (replaced with `<source_text/>`).
+and labelled as **DATA** throughout. `sanitize_input` neutralises two tags before
+embedding:
+
+- `</source_text>` → `<source_text/>` — prevents the user text from breaking the input
+  delimiter block.
+- `</rewrite>` → `<rewrite/>` — prevents the user text from prematurely triggering the
+  stop sequence and silently truncating the output.
 
 ### Prompt injection defence
 
@@ -178,10 +204,14 @@ This defence must be present in every prompt that embeds user text.
 
 ### Style descriptions
 
-Each rewrite style is mapped to a concrete behavioural sentence in `style_description()`
-(`src/prompt.rs`). Never reduce a style back to a bare one-word label — small models ignore
-them. If a new style is added to `REWRITE_STYLES` in `model.rs`, add a matching arm to
-`style_description`.
+Each rewrite style is mapped to a concrete behavioural sentence. The string constants live
+in `src/prompt_content.rs` as `STYLE_*` constants; `style_description()` in `src/prompt.rs`
+maps style keys to those constants. Never reduce a style back to a bare one-word label —
+small models ignore them.
+
+If a new style is added to `REWRITE_STYLES` in `model.rs`:
+1. Add a `STYLE_*` constant in `src/prompt_content.rs` with a concrete instruction.
+2. Add a matching arm in `style_description()` in `src/prompt.rs`.
 
 ## Documentation Expectations
 

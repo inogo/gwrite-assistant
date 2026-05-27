@@ -22,7 +22,7 @@ Implemented:
 - `--rewrite-selection` CLI mode
 - Clipboard and primary-selection reading
 - Ollama integration over local HTTP
-- Structured JSON parsing for a single rewrite result
+- XML tag extraction (`<rewrite>…</rewrite>`) for a single rewrite result
 - Rewrite popup with `gtk::DropDown` style selector and keyboard shortcuts
 - `adw::Banner` endpoint warning that collapses when not needed
 - `gtk::ActionBar` bottom toolbar with dynamic button emphasis
@@ -132,9 +132,12 @@ src/
   app.rs               GTK/libadwaita application startup
   cli.rs               command-line argument parsing
   config.rs            persisted settings and endpoint validation
+  defaults.rs          hardcoded app identity and model sampling constants
   error.rs             app error types
+  i18n.rs              translation wrapper
   model.rs             shared data models
-  prompt.rs            LLM prompt construction
+  prompt.rs            LLM prompt construction and language detection
+  prompt_content.rs    LLM prompt strings and user prompt template
   llm/
     mod.rs             rewrite service interface
     ollama.rs          Ollama HTTP client and response parsing
@@ -157,7 +160,7 @@ src/
 
 - Add a desktop file and icon
 - Add a GNOME custom keyboard shortcut for `gwrite-assistant --rewrite-selection`
-- Improve JSON failure handling when a model returns malformed output
+- Improve XML tag failure handling when a model returns malformed output
 - Add a fake-client integration test for the rewrite pipeline
 
 ## Agent Documentation
