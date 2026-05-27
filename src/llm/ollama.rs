@@ -8,67 +8,13 @@ use crate::{
     i18n::i18n,
     llm::RewriteService,
     model::RewriteResult,
-    prompt::{
-        build_rewrite_prompt, build_rewrite_retry_prompt, build_rewrite_system_prompt,
-        language_mismatch,
-    },
+    prompt::{build_rewrite_prompt, build_rewrite_system_prompt, language_mismatch},
 };
 
 const TARGET: &str = "gwrite_assistant::llm::ollama";
 
-/// Strip markdown code fences that some models emit around JSON even when
-/// not asked to (e.g. ```json\n{...}\n```).
-fn strip_code_fences(s: &str) -> &str {
-    let s = s.trim();
-    let s = s.strip_prefix("```json").unwrap_or(s);
-    let s = s.strip_prefix("```").unwrap_or(s);
-    let s = s.strip_suffix("```").unwrap_or(s);
-    s.trim()
-}
-
-fn text_from_object(obj: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
-    obj.get("text")
-        .and_then(|value| value.as_str())
-        .map(str::to_string)
-}
-
-/// Normalize common model formatting mistakes into a single rewrite object.
-fn extract_rewrite_object(response: &str) -> Result<serde_json::Value, AppError> {
-    let cleaned = strip_code_fences(response);
-    let value: serde_json::Value = serde_json::from_str(cleaned)?;
-
-    if let Some(obj) = value.as_object() {
-        if text_from_object(obj).is_some() {
-            return Ok(value);
-        }
-
-        for (key, field) in obj {
-            if let Some(array) = field.as_array()
-                && let Some(first) = array.first()
-            {
-                log::warn!(
-                    target: TARGET,
-                    "Model wrapped the rewrite in an array under key \"{key}\"; using the first item."
-                );
-                return Ok(first.clone());
-            }
-        }
-    }
-
-    if let Some(array) = value.as_array()
-        && let Some(first) = array.first()
-    {
-        log::warn!(
-            target: TARGET,
-            "Model returned an array instead of a single object; using the first item."
-        );
-        return Ok(first.clone());
-    }
-
-    Err(AppError::Validation(i18n(
-        "The AI response was in an unexpected format. Please try again.",
-    )))
-}
+const REWRITE_OPEN: &str = "<rewrite>";
+const REWRITE_CLOSE: &str = "</rewrite>";
 
 #[derive(Default)]
 pub struct OllamaClient;
@@ -111,17 +57,62 @@ impl OllamaClient {
         Ok(tags.models.len())
     }
 
+    /// Extract the rewritten text from a model response.
+    ///
+    /// Three extraction strategies are tried in order:
+    ///
+    /// 1. **Normal**: content between `<rewrite>` and `</rewrite>`. Uses `rfind` for the
+    ///    closing tag so any stray `</rewrite>` inside the content resolves correctly.
+    ///
+    /// 2. **Inverted**: the model wrote the text first and appended the tags afterwards
+    ///    (e.g. `text</rewrite><rewrite>`). Extract everything before the first `</rewrite>`.
+    ///
+    /// 3. **Raw fallback**: no tags at all — use the entire trimmed response.
     pub fn parse_rewrite(response: &str) -> Result<RewriteResult, AppError> {
-        let raw = extract_rewrite_object(response)?;
-        let result = serde_json::from_value::<RewriteResult>(raw)?;
+        let open_pos = response.find(REWRITE_OPEN);
+        let close_pos = response.rfind(REWRITE_CLOSE);
 
-        if result.text.trim().is_empty() {
+        // Normal case: <rewrite>…</rewrite>
+        if let (Some(s), Some(e)) = (open_pos, close_pos)
+            && s + REWRITE_OPEN.len() <= e
+        {
+            let text = response[s + REWRITE_OPEN.len()..e].trim().to_string();
+            if text.is_empty() {
+                return Err(AppError::Validation(i18n(
+                    "The AI returned an incomplete response. Please try again.",
+                )));
+            }
+            return Ok(RewriteResult { text });
+        }
+
+        // Inverted case: text</rewrite><rewrite>
+        // The closing tag appears before (or without) an opening tag — extract
+        // everything that comes before the first </rewrite>.
+        if let Some(e) = response.find(REWRITE_CLOSE) {
+            let text = response[..e].trim().to_string();
+            if !text.is_empty() {
+                log::warn!(
+                    target: TARGET,
+                    "Model placed tags after the text instead of wrapping it; \
+                extracting content before </rewrite>"
+                );
+                return Ok(RewriteResult { text });
+            }
+        }
+
+        // Raw fallback: no usable tags at all.
+        let text = response.trim().to_string();
+        if text.is_empty() {
             return Err(AppError::Validation(i18n(
                 "The AI returned an incomplete response. Please try again.",
             )));
         }
 
-        Ok(result)
+        log::warn!(
+            target: TARGET,
+            "Model response had no <rewrite> tags; using raw response as fallback"
+        );
+        Ok(RewriteResult { text })
     }
 
     fn generate(config: &AppConfig, prompt: String) -> Result<String, AppError> {
@@ -188,37 +179,15 @@ impl RewriteService for OllamaClient {
         let result = Self::parse_rewrite(&response);
 
         match &result {
-            Ok(rewrite) if language_mismatch(input, &rewrite.text) => {
-                log::warn!(
-                    target: TARGET,
-                    "Rewrite changed the source language; retrying once with stricter prompt"
-                );
-                let retry_prompt = build_rewrite_retry_prompt(input, rewrite_mode);
-                match Self::generate(config, retry_prompt)
-                    .and_then(|retry_response| Self::parse_rewrite(&retry_response))
-                {
-                    Ok(retry) => {
-                        if language_mismatch(input, &retry.text) {
-                            log::warn!(
-                                target: TARGET,
-                                "Retry still changed the source language; returning retry result"
-                            );
-                        } else {
-                            log::info!(target: TARGET, "Retry preserved source language");
-                        }
-                        Ok(retry)
-                    }
-                    Err(err) => {
-                        log::warn!(
-                            target: TARGET,
-                            "Language-mismatch retry failed: {err}; returning first rewrite"
-                        );
-                        result
-                    }
+            Ok(rewrite) => {
+                if language_mismatch(input, &rewrite.text) {
+                    log::warn!(
+                        target: TARGET,
+                        "Rewrite changed the source language — check your model and prompt"
+                    );
+                } else {
+                    log::info!(target: TARGET, "Parsed rewrite successfully");
                 }
-            }
-            Ok(_) => {
-                log::info!(target: TARGET, "Parsed rewrite successfully");
                 result
             }
             Err(e) => {
@@ -235,57 +204,101 @@ mod tests {
     use super::OllamaClient;
 
     #[test]
-    fn parses_text_only_object() {
-        let result = OllamaClient::parse_rewrite(r#"{"text":"Hello there"}"#).unwrap();
+    fn parses_rewrite_tags() {
+        let result = OllamaClient::parse_rewrite("<rewrite>Hello there</rewrite>").unwrap();
         assert_eq!(result.text, "Hello there");
     }
 
     #[test]
-    fn parses_style_and_text_object() {
-        let result =
-            OllamaClient::parse_rewrite(r#"{"style":"clarity","text":"Hello there"}"#).unwrap();
+    fn trims_whitespace_around_content() {
+        let result = OllamaClient::parse_rewrite("<rewrite>\n  Hello there\n</rewrite>").unwrap();
         assert_eq!(result.text, "Hello there");
     }
 
     #[test]
-    fn unwraps_object_wrapped_array() {
+    fn tolerates_preamble_before_tags() {
         let result = OllamaClient::parse_rewrite(
-            r#"{"variants":[{"style":"clarity","text":"Hello there"}]}"#,
+            "Here is the rewritten text: <rewrite>Hello there</rewrite>",
         )
         .unwrap();
         assert_eq!(result.text, "Hello there");
     }
 
     #[test]
-    fn uses_first_item_from_top_level_array() {
+    fn preserves_double_quotes_in_content() {
+        let result = OllamaClient::parse_rewrite(r#"<rewrite>He said "hello"</rewrite>"#).unwrap();
+        assert_eq!(result.text, r#"He said "hello""#);
+    }
+
+    #[test]
+    fn preserves_backslashes_in_content() {
+        let result = OllamaClient::parse_rewrite("<rewrite>path\\to\\file</rewrite>").unwrap();
+        assert_eq!(result.text, "path\\to\\file");
+    }
+
+    #[test]
+    fn preserves_newlines_in_content() {
+        let result = OllamaClient::parse_rewrite("<rewrite>line one\nline two</rewrite>").unwrap();
+        assert_eq!(result.text, "line one\nline two");
+    }
+
+    #[test]
+    fn uses_last_closing_tag_for_content_with_stray_close() {
+        // Content that contains </rewrite> — rfind picks the real outer boundary.
         let result =
-            OllamaClient::parse_rewrite(r#"[{"text":"Hello there"},{"text":"Other"}]"#).unwrap();
-        assert_eq!(result.text, "Hello there");
+            OllamaClient::parse_rewrite("<rewrite>explain </rewrite> syntax</rewrite>").unwrap();
+        assert_eq!(result.text, "explain </rewrite> syntax");
     }
 
     #[test]
-    fn strips_markdown_code_fences() {
-        let result =
-            OllamaClient::parse_rewrite("```json\n{\"text\":\"Hello there\"}\n```").unwrap();
-        assert_eq!(result.text, "Hello there");
-    }
-
-    #[test]
-    fn rejects_object_with_no_text_field() {
-        let err = OllamaClient::parse_rewrite(r#"{"unrelated":"value"}"#).unwrap_err();
-        assert!(err.to_string().contains("unexpected format"));
-    }
-
-    #[test]
-    fn rejects_empty_text() {
-        let err = OllamaClient::parse_rewrite(r#"{"text":"   "}"#).unwrap_err();
+    fn rejects_empty_rewrite_content() {
+        let err = OllamaClient::parse_rewrite("<rewrite>   </rewrite>").unwrap_err();
         assert!(err.to_string().contains("incomplete response"));
     }
 
     #[test]
-    fn rejects_malformed_json() {
-        let err = OllamaClient::parse_rewrite("not-json").unwrap_err();
-        assert!(err.to_string().contains("Unexpected response format"));
+    fn handles_inverted_tags_appended_after_text() {
+        // Model wrote text first, then appended </rewrite><rewrite> at the end.
+        let result = OllamaClient::parse_rewrite(
+            "The app warns when the configured endpoint is not localhost.</rewrite><rewrite>",
+        )
+        .unwrap();
+        assert_eq!(
+            result.text,
+            "The app warns when the configured endpoint is not localhost."
+        );
+    }
+
+    #[test]
+    fn handles_close_tag_only() {
+        // Model emitted text followed by just a closing tag.
+        let result = OllamaClient::parse_rewrite("Rewritten text here.</rewrite>").unwrap();
+        assert_eq!(result.text, "Rewritten text here.");
+    }
+
+    #[test]
+    fn falls_back_to_raw_response_when_no_tags() {
+        let result = OllamaClient::parse_rewrite(
+            "One thing to note is that AI is a fantastic tool for work.",
+        )
+        .unwrap();
+        assert_eq!(
+            result.text,
+            "One thing to note is that AI is a fantastic tool for work."
+        );
+    }
+
+    #[test]
+    fn rejects_empty_raw_response() {
+        let err = OllamaClient::parse_rewrite("   ").unwrap_err();
+        assert!(err.to_string().contains("incomplete response"));
+    }
+
+    #[test]
+    fn falls_back_when_only_open_tag_present() {
+        // No closing tag — treated as plain text by the fallback path.
+        let result = OllamaClient::parse_rewrite("<rewrite>no closing tag").unwrap();
+        assert_eq!(result.text, "<rewrite>no closing tag");
     }
 
     #[test]
