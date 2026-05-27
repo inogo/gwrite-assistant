@@ -5,7 +5,7 @@ use gtk::prelude::*;
 use crate::{
     cli::{self, StartupMode},
     config::AppConfig,
-    ui,
+    defaults, ui,
 };
 
 pub fn run() -> glib::ExitCode {
@@ -31,7 +31,7 @@ pub fn run() -> glib::ExitCode {
     adw::init().expect("Failed to initialize libadwaita");
 
     let app = adw::Application::builder()
-        .application_id("io.github.inogo.GwriteAssistant")
+        .application_id(defaults::APP_ID)
         .build();
 
     let shared_config = Rc::new(RefCell::new(config));

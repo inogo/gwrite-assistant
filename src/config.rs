@@ -4,32 +4,21 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
-use crate::{error::AppError, i18n::i18n};
+use crate::{defaults, error::AppError, i18n::i18n};
 
-const APP_QUALIFIER: &str = "com";
-const APP_ORGANIZATION: &str = "isoshin";
-const APP_NAME: &str = "gwrite-assistant";
-
-fn default_temperature() -> f64 {
-    0.2
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct AppConfig {
     pub endpoint: String,
     pub model: String,
     pub default_rewrite_mode: String,
-    #[serde(default = "default_temperature")]
-    pub temperature: f64,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            endpoint: "http://localhost:11434".to_string(),
-            model: "mistral:latest".to_string(),
-            default_rewrite_mode: "clarity".to_string(),
-            temperature: default_temperature(),
+            endpoint: defaults::DEFAULT_ENDPOINT.to_string(),
+            model: defaults::DEFAULT_MODEL.to_string(),
+            default_rewrite_mode: defaults::DEFAULT_REWRITE_MODE.to_string(),
         }
     }
 }
@@ -81,12 +70,6 @@ impl AppConfig {
             ));
         }
 
-        if !(0.0..=2.0).contains(&self.temperature) {
-            return Err(AppError::Validation(
-                "Temperature must be between 0.0 and 2.0.".to_string(),
-            ));
-        }
-
         Ok(())
     }
 
@@ -101,10 +84,14 @@ impl AppConfig {
     }
 
     pub fn path() -> Result<PathBuf, AppError> {
-        let dirs =
-            ProjectDirs::from(APP_QUALIFIER, APP_ORGANIZATION, APP_NAME).ok_or_else(|| {
-                AppError::Config("Could not determine a configuration directory.".to_string())
-            })?;
+        let dirs = ProjectDirs::from(
+            defaults::APP_QUALIFIER,
+            defaults::APP_ORGANIZATION,
+            defaults::APP_NAME,
+        )
+        .ok_or_else(|| {
+            AppError::Config("Could not determine a configuration directory.".to_string())
+        })?;
 
         Ok(dirs.config_dir().join("config.toml"))
     }
@@ -151,24 +138,6 @@ mod tests {
             ..AppConfig::default()
         };
 
-        assert!(config.validate().is_err());
-    }
-
-    #[test]
-    fn accepts_valid_temperature() {
-        let config = AppConfig {
-            temperature: 0.2,
-            ..AppConfig::default()
-        };
-        assert!(config.validate().is_ok());
-    }
-
-    #[test]
-    fn rejects_temperature_out_of_range() {
-        let config = AppConfig {
-            temperature: 2.5,
-            ..AppConfig::default()
-        };
         assert!(config.validate().is_err());
     }
 }

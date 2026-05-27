@@ -4,6 +4,7 @@ use url::Url;
 
 use crate::{
     config::AppConfig,
+    defaults,
     error::AppError,
     i18n::i18n,
     llm::RewriteService,
@@ -32,7 +33,23 @@ struct OllamaTagsResponse {
 #[derive(Debug, Serialize)]
 struct OllamaOptions {
     temperature: f64,
+    top_p: f64,
+    top_k: u32,
+    /// Caps response length. Computed from input size to prevent runaway generation.
+    num_predict: u32,
     stop: Vec<&'static str>,
+}
+
+/// Estimate a safe token budget for the rewrite output.
+///
+/// Rule of thumb: chars/4 ≈ tokens; allow 2× the input token count plus a small
+/// buffer for the wrapping tag. Clamped to [NUM_PREDICT_MIN, NUM_PREDICT_MAX].
+fn compute_num_predict(input_len: usize) -> u32 {
+    let tokens = input_len / 4;
+    (tokens * 2 + 64).clamp(
+        defaults::NUM_PREDICT_MIN as usize,
+        defaults::NUM_PREDICT_MAX as usize,
+    ) as u32
 }
 
 #[derive(Debug, Serialize)]
@@ -135,7 +152,7 @@ impl OllamaClient {
         Ok(RewriteResult { text })
     }
 
-    fn generate(config: &AppConfig, prompt: String) -> Result<String, AppError> {
+    fn generate(config: &AppConfig, prompt: String, input_len: usize) -> Result<String, AppError> {
         let url = Self::endpoint_url(&config.endpoint, "/api/generate")?;
         let payload = OllamaGenerateRequest {
             model: &config.model,
@@ -143,7 +160,10 @@ impl OllamaClient {
             prompt,
             stream: false,
             options: OllamaOptions {
-                temperature: config.temperature,
+                temperature: defaults::DEFAULT_TEMPERATURE,
+                top_p: defaults::SAMPLING_TOP_P,
+                top_k: defaults::SAMPLING_TOP_K,
+                num_predict: compute_num_predict(input_len),
                 stop: vec![REWRITE_CLOSE],
             },
         };
@@ -199,7 +219,7 @@ impl RewriteService for OllamaClient {
         );
 
         let prompt = build_rewrite_prompt(input, rewrite_mode);
-        let response = Self::generate(config, prompt)?;
+        let response = Self::generate(config, prompt, input.len())?;
         let result = Self::parse_rewrite(&response);
 
         match &result {
@@ -323,6 +343,30 @@ mod tests {
         // No closing tag — normal outcome when the stop sequence consumed </rewrite>.
         let result = OllamaClient::parse_rewrite("<rewrite>no closing tag").unwrap();
         assert_eq!(result.text, "no closing tag");
+    }
+
+    #[test]
+    fn compute_num_predict_clamps_short_input() {
+        use crate::defaults::{NUM_PREDICT_MAX, NUM_PREDICT_MIN};
+        assert_eq!(super::compute_num_predict(0), NUM_PREDICT_MIN);
+        assert_eq!(super::compute_num_predict(100), NUM_PREDICT_MIN);
+        let _ = NUM_PREDICT_MAX;
+    }
+
+    #[test]
+    fn compute_num_predict_scales_with_input() {
+        use crate::defaults::{NUM_PREDICT_MAX, NUM_PREDICT_MIN};
+        let mid = super::compute_num_predict(1000);
+        assert!(
+            mid > NUM_PREDICT_MIN && mid < NUM_PREDICT_MAX,
+            "expected mid-range value, got {mid}"
+        );
+    }
+
+    #[test]
+    fn compute_num_predict_clamps_long_input() {
+        use crate::defaults::NUM_PREDICT_MAX;
+        assert_eq!(super::compute_num_predict(10_000), NUM_PREDICT_MAX);
     }
 
     #[test]

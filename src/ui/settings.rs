@@ -3,7 +3,9 @@ use std::{cell::RefCell, rc::Rc};
 use adw::prelude::*;
 use gtk::glib;
 
-use crate::{config::AppConfig, i18n::i18n, llm::ollama::OllamaClient, model::REWRITE_STYLES};
+use crate::{
+    config::AppConfig, defaults, i18n::i18n, llm::ollama::OllamaClient, model::REWRITE_STYLES,
+};
 
 pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     let current = shared_config.borrow().clone();
@@ -214,7 +216,6 @@ fn build_config(
         default_rewrite_mode: REWRITE_STYLES
             .get(idx)
             .map(|s| s.to_string())
-            .unwrap_or_else(|| "clarity".to_string()),
-        ..AppConfig::default()
+            .unwrap_or_else(|| defaults::DEFAULT_REWRITE_MODE.to_string()),
     }
 }
