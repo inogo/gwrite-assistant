@@ -261,8 +261,13 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     {
         let controller_state = controller_state.clone();
         let fired = Rc::new(Cell::new(false));
-        window.connect_is_active_notify(move |_| {
-            if !fired.get() {
+        // Use is_active_notify rather than connect_map so the clipboard read
+        // happens after the Wayland compositor transfers focus.  connect_map
+        // fires while the window is still being drawn, before focus arrives,
+        // and primary-selection reads fail at that point.  The fired flag
+        // makes this a one-shot; is_active() skips the focus-loss firing.
+        window.connect_is_active_notify(move |win| {
+            if win.is_active() && !fired.get() {
                 fired.set(true);
                 start_initial_load(&controller_state);
             }
@@ -414,6 +419,16 @@ fn run_rewrite(controller: &RewriteController) {
         return;
     }
 
+    set_endpoint_warning(
+        &controller.warning_banner,
+        controller
+            .shared_config
+            .borrow()
+            .endpoint_warning()
+            .as_deref()
+            .unwrap_or(""),
+    );
+
     let input = text_view_content(&controller.source_view);
     if input.trim().is_empty() {
         set_status(
@@ -470,7 +485,12 @@ fn run_rewrite(controller: &RewriteController) {
 
         set_endpoint_warning(
             &controller.warning_banner,
-            config.endpoint_warning().as_deref().unwrap_or(""),
+            controller
+                .shared_config
+                .borrow()
+                .endpoint_warning()
+                .as_deref()
+                .unwrap_or(""),
         );
         set_busy(&controller, false);
     });
