@@ -78,7 +78,7 @@ impl AppConfig {
             None
         } else {
             Some(i18n(
-                "Heads up: this server is not on your computer. Your text will be sent over the network.",
+                "Heads up: your text will be sent to a remote server. Only use servers you trust.",
             ))
         }
     }

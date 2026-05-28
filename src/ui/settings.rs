@@ -52,7 +52,7 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
 
     let prefs_group = adw::PreferencesGroup::builder()
         .description(i18n(
-            "Connect to a local AI model and choose how your text gets rewritten. Everything stays on your computer.",
+            "Connect to an AI model and choose how your text gets rewritten. Using a local server keeps your text on your computer.",
         ))
         .build();
     prefs_group.add(&endpoint_row);

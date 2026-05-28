@@ -11,7 +11,7 @@ The current MVP focuses on a privacy-first local workflow:
 5. It shows one rewritten version in a native popup with editable source text.
 6. You edit the text, pick a style, rewrite, and copy the result to the clipboard.
 
-The app is designed for local-only use by default and warns when the configured endpoint is not `localhost`.
+The app defaults to a local Ollama endpoint. A privacy warning is shown when a remote server is configured, since your text would be sent there.
 
 ## Current Status
 

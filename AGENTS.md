@@ -101,6 +101,66 @@ Decisions made during a UI audit. Do not regress these without a deliberate reas
 - Use `preferences-system-symbolic` for settings access buttons. `emblem-system-symbolic`
   is an emblem icon for file overlays, not a UI control.
 
+## UI Text Conventions
+
+All user-visible strings pass through `crate::i18n::i18n("…")`. Write them to match
+the conventions below so the app feels consistent.
+
+### Voice and tone
+
+- **Conversational and direct.** Address the user as "you" / "your". Avoid passive voice.
+- **Provider-agnostic.** Say "AI model" in user-facing text, not "Ollama" — the backend
+  may change. Technical labels in settings rows (e.g. "Server address") may be specific.
+- **Sentence case.** Capitalise only the first word and proper nouns. This applies to
+  button labels, field titles, descriptions, status messages, and headings alike.
+  - Correct: "Check connection", "Default style", "Revert to localhost"
+  - Incorrect: "Check Connection", "Default Style"
+
+### Punctuation
+
+| Situation | Rule | Example |
+|---|---|---|
+| In-progress state | End with `…` (single Unicode ellipsis U+2026, not `...`) | `"Rewriting…"` |
+| Positive completion (toast / short label) | End with `!` | `"Saved!"`, `"Copied!"` |
+| Idle / confirmatory status | Em dash `—` before the follow-up action | `"Ready — copy the result or try another style."` |
+| Full descriptive sentence | End with `.` | `"Using a local server keeps your text on your computer."` |
+| Mid-sentence pause | Em dash `—`, not a double hyphen `--` | |
+
+### Status messages
+
+- **In-progress:** short gerund phrase + `…`. Never describe internal implementation
+  details ("Calling API…"). Describe what the user experiences ("Rewriting…").
+- **Success:** one or two words + `!`. A follow-up hint may be appended as a second sentence.
+- **Idle / ready:** dim the label (`dim-label` CSS class). Use the em-dash pattern:
+  *"Ready — \<what the user can do next\>."*
+- **Instructions:** full imperative sentence naming the UI element by its exact label.
+  Example: *"Edit your text, choose a style, then click Rewrite or press Ctrl+Enter."*
+- **Generic error fallback:** *"Something went wrong. Please try again."* Keep it when a
+  more specific message is not available.
+
+### Warnings and privacy notices
+
+- Banner warnings use a **"Heads up:"** prefix.
+- State **what will happen** to the user's data concretely, then state **what the user
+  should verify**. Two short sentences.
+  - Correct: *"Heads up: your text will be sent to a remote server. Only use servers you trust."*
+  - Incorrect: *"Warning: non-local endpoint detected."*
+- Describe the safe path positively rather than making the unsafe path sound forbidden.
+  - Correct: *"Using a local server keeps your text on your computer."*
+  - Incorrect: *"Remote servers are not recommended."*
+
+### Template strings with runtime values
+
+Use `{placeholder_name}` markers and substitute with `.replace()` at the call site:
+
+```rust
+let msg = i18n("Connected! Found {count} model(s) installed.")
+    .replace("{count}", &count.to_string());
+```
+
+Do not use `format!` with positional `{}` inside `i18n` strings — placeholders must be
+named so translators can reorder them.
+
 ## Current Product Boundaries
 
 For the current MVP, prefer:
