@@ -9,7 +9,7 @@ use gtk::{gdk, glib};
 use crate::{
     config::AppConfig,
     i18n::i18n,
-    llm::{RewriteService, ollama::OllamaClient},
+    llm::{RewriteService, openai::OpenAiClient},
     model::REWRITE_STYLES,
     services::clipboard,
 };
@@ -22,7 +22,6 @@ struct RewriteController {
     source_view: gtk::TextView,
     result_view: gtk::TextView,
     status_label: gtk::Label,
-    warning_banner: adw::Banner,
     toast_overlay: adw::ToastOverlay,
     copy_button: gtk::Button,
     rewrite_button: gtk::Button,
@@ -65,13 +64,6 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     let status_label = gtk::Label::new(Some(&i18n("Starting…")));
     status_label.set_wrap(true);
     status_label.set_xalign(0.0);
-
-    let warning_banner = adw::Banner::new("");
-    warning_banner.set_button_label(Some(&i18n("Settings")));
-    if let Some(text) = shared_config.borrow().endpoint_warning() {
-        warning_banner.set_title(&text);
-        warning_banner.set_revealed(true);
-    }
 
     let style_row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
@@ -156,7 +148,6 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
         .build();
 
     toolbar_view.add_top_bar(&header);
-    toolbar_view.add_top_bar(&warning_banner);
     toolbar_view.set_content(Some(&clamp));
     toolbar_view.add_bottom_bar(&action_bar);
     toast_overlay.set_child(Some(&toolbar_view));
@@ -169,7 +160,6 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
         source_view: source_view.clone(),
         result_view: result_view.clone(),
         status_label: status_label.clone(),
-        warning_banner: warning_banner.clone(),
         toast_overlay: toast_overlay.clone(),
         copy_button: copy_button.clone(),
         rewrite_button: rewrite_button.clone(),
@@ -232,14 +222,6 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     }
 
     {
-        let app = app.clone();
-        let shared_config = shared_config.clone();
-        warning_banner.connect_button_clicked(move |_| {
-            super::settings::present(&app, shared_config.clone());
-        });
-    }
-
-    {
         let controller_state = controller_state.clone();
         rewrite_button.connect_clicked(move |_| {
             run_rewrite(&controller_state);
@@ -289,15 +271,6 @@ fn set_text_view_content(view: &gtk::TextView, text: &str) {
     buffer.set_text(text);
 }
 
-fn set_endpoint_warning(banner: &adw::Banner, text: &str) {
-    if text.is_empty() {
-        banner.set_revealed(false);
-    } else {
-        banner.set_title(text);
-        banner.set_revealed(true);
-    }
-}
-
 fn set_status(label: &gtk::Label, text: &str, dim: bool) {
     label.set_label(text);
     if dim {
@@ -333,15 +306,6 @@ fn start_initial_load(controller: &RewriteController) {
     controller.rewrite_button.set_sensitive(false);
     controller.style_dropdown.set_sensitive(false);
     controller.source_view.set_sensitive(false);
-    set_endpoint_warning(
-        &controller.warning_banner,
-        controller
-            .shared_config
-            .borrow()
-            .endpoint_warning()
-            .as_deref()
-            .unwrap_or(""),
-    );
     set_status(&controller.status_label, &i18n("Reading your text…"), false);
 
     let controller = controller.clone();
@@ -372,15 +336,6 @@ fn start_initial_load(controller: &RewriteController) {
                 controller
                     .toast_overlay
                     .add_toast(adw::Toast::new(&err.user_message()));
-                set_endpoint_warning(
-                    &controller.warning_banner,
-                    controller
-                        .shared_config
-                        .borrow()
-                        .endpoint_warning()
-                        .as_deref()
-                        .unwrap_or(""),
-                );
             }
         }
 
@@ -419,16 +374,6 @@ fn run_rewrite(controller: &RewriteController) {
         return;
     }
 
-    set_endpoint_warning(
-        &controller.warning_banner,
-        controller
-            .shared_config
-            .borrow()
-            .endpoint_warning()
-            .as_deref()
-            .unwrap_or(""),
-    );
-
     let input = text_view_content(&controller.source_view);
     if input.trim().is_empty() {
         set_status(
@@ -450,7 +395,7 @@ fn run_rewrite(controller: &RewriteController) {
     glib::MainContext::default().spawn_local(async move {
         let config_for_request = config.clone();
         let result = gio::spawn_blocking(move || {
-            let client = OllamaClient;
+            let client = OpenAiClient;
             client.rewrite(&input, &rewrite_mode, &config_for_request)
         });
 
@@ -483,15 +428,6 @@ fn run_rewrite(controller: &RewriteController) {
             }
         }
 
-        set_endpoint_warning(
-            &controller.warning_banner,
-            controller
-                .shared_config
-                .borrow()
-                .endpoint_warning()
-                .as_deref()
-                .unwrap_or(""),
-        );
         set_busy(&controller, false);
     });
 }

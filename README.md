@@ -7,7 +7,7 @@ The current MVP focuses on a privacy-first local workflow:
 1. Select text in another application.
 2. Run `gwrite-assistant --rewrite-selection`.
 3. The app reads the primary selection or clipboard.
-4. It sends the text to a local Ollama endpoint.
+4. It sends the text to your configured AI model (a local Ollama server by default).
 5. It shows one rewritten version in a native popup with editable source text.
 6. You edit the text, pick a style, rewrite, and copy the result to the clipboard.
 
@@ -21,7 +21,8 @@ Implemented:
 - Settings window
 - `--rewrite-selection` CLI mode
 - Clipboard and primary-selection reading
-- Ollama integration over local HTTP
+- Ollama and OpenAI-compatible providers over the chat completions API, with a provider selector
+- Server-backed model picker in settings (lists models from `/v1/models`) alongside a free-text model field
 - XML tag extraction (`<rewrite>…</rewrite>`) for a single rewrite result
 - Rewrite popup with `gtk::DropDown` style selector and keyboard shortcuts
 - `adw::Banner` endpoint warning that collapses when not needed
@@ -99,18 +100,38 @@ cargo run -- --rewrite-selection
 
 If no selection is available, copy the text first and try again.
 
+## Providers
+
+The app talks to AI models over the OpenAI-compatible chat API (`/v1/chat/completions`),
+so it works with more than one backend:
+
+- **Ollama** (default) — local, no API key. Ollama exposes OpenAI-compatible endpoints
+  out of the box, so the default `http://localhost:11434` works without extra setup.
+- **OpenAI-compatible** — any other server that speaks the OpenAI API (OpenAI itself,
+  OpenRouter, vLLM, and similar). Select it in settings and enter the server address and
+  an API key.
+
+`llama.cpp` is planned as an additional provider option.
+
+You pick the provider in the settings window. When a remote (non-local) server is
+configured, the app warns you that your text will be sent there.
+
 ## Configuration
 
-The settings UI currently stores:
+The settings UI stores:
 
-- Ollama endpoint
-- model name
+- provider (Ollama or OpenAI-compatible)
+- server address (endpoint)
+- API key (for OpenAI-compatible providers)
+- model name (type it in, or pick from the server's model list via the dropdown next to the field)
 - default rewrite style
 
-The config file is stored in the standard XDG config directory for the app.
+The config file is stored in the standard XDG config directory for the app. Note that the
+API key is saved in plain text in that file.
 
 Example defaults:
 
+- Provider: `ollama`
 - Endpoint: `http://localhost:11434`
 - Model: `mistral:latest`
 - Default style: `clarity`
@@ -132,7 +153,7 @@ src/
   app.rs               GTK/libadwaita application startup
   cli.rs               command-line argument parsing
   config.rs            persisted settings and endpoint validation
-  defaults.rs          hardcoded app identity and model sampling constants
+  defaults.rs          hardcoded app identity, sampling, and HTTP timeout constants
   error.rs             app error types
   i18n.rs              translation wrapper
   model.rs             shared data models
@@ -140,7 +161,7 @@ src/
   prompt_content.rs    LLM prompt strings and user prompt template
   llm/
     mod.rs             rewrite service interface
-    ollama.rs          Ollama HTTP client and response parsing
+    openai.rs          OpenAI-compatible HTTP client and response parsing
   services/
     clipboard.rs       clipboard and primary-selection access
   ui/

@@ -1,4 +1,4 @@
-pub mod ollama;
+pub mod openai;
 
 use crate::{config::AppConfig, error::AppError, model::RewriteResult};
 

@@ -37,7 +37,7 @@ Keep a layered structure:
 - `src/cli.rs`: command-line parsing
 - `src/config.rs`: config persistence and validation
 - `src/defaults.rs`: hardcoded constants — app identity, default config values, and model
-  sampling parameters (`temperature`, `top_p`, `top_k`, `num_predict` bounds). Single
+  sampling parameters (`temperature`, `top_p`, `num_predict` bounds). Single
   source of truth for tuneable values that are not exposed to the user.
 - `src/i18n.rs`: translation wrapper — all user-visible strings go through here
 - `src/prompt.rs`, `src/model.rs`, `src/error.rs`: core logic types
@@ -59,6 +59,35 @@ Prefer keeping business logic out of GTK widgets when practical.
 - Warn clearly if text may leave the local machine.
 - Every user-visible string must be wrapped with `crate::i18n::i18n("…")`. This includes UI labels, button text, status messages, toast notifications, and error messages shown to the user. Log messages and internal string literals do not need wrapping.
 
+## Config Compatibility
+
+The config file (`config.toml`) is written by one version of the app and read by later
+versions, including after an update. A user who upgrades must never see their settings
+break. Treat the config schema as append-mostly and uphold these requirements whenever you
+touch `AppConfig` in `src/config.rs`:
+
+- **New fields must be optional on load.** Add `#[serde(default)]` (or
+  `#[serde(default = "…")]` for a non-`Default::default()` value) to every new field so a
+  config file written before the field existed still deserializes. Without this, `load()`
+  fails and the user silently loses all their settings.
+- **The serde default must match `AppConfig::default()`.** Pick the same value in both
+  places so a missing field behaves identically to a fresh install. (Example: `provider`
+  uses `default = "default_provider"` returning `defaults::DEFAULT_PROVIDER`, and
+  `AppConfig::default()` sets the same.)
+- **Never rename or remove a field without a migration.** Renaming changes the TOML key
+  and orphans the old value. If a rename is unavoidable, read the old key too (e.g. via
+  `#[serde(alias = "old_name")]`) so existing files keep working.
+- **Keep `validate()` lenient about new optional settings.** Do not start rejecting a
+  config that was valid before just because a new field is empty. For example, `api_key`
+  is allowed to be empty because Ollama and some compatible servers need no key.
+- **Cover it with a test.** For every schema change, add or update a test that loads a
+  TOML string written in the *previous* format and asserts the new fields fall back to
+  their defaults and `validate()` still passes. See
+  `loads_legacy_config_without_provider_or_api_key` in `src/config.rs` for the pattern.
+- **`load()` already degrades gracefully at the app level.** `src/app.rs` falls back to
+  `AppConfig::default()` if `load()` errors, but that path discards the user's real
+  settings — rely on serde defaults to avoid hitting it, not on the fallback.
+
 ## GTK And GNOME Notes
 
 - GTK UI work should stay on the main thread.
@@ -73,6 +102,11 @@ Prefer keeping business logic out of GTK widgets when practical.
 
 - Minimum libadwaita 1.5 (GNOME 46 / Ubuntu 24.04 LTS). Keep `features = ["v1_5"]` in
   `Cargo.toml` and do not introduce APIs above that floor without explicit justification.
+- The `gtk4` crate has no version feature enabled, so only the base **GTK 4.0** API is
+  available. Methods added in later GTK releases (for example `MenuButton`'s `active`
+  property from 4.10) will not compile. Prefer a base-4.0 equivalent (e.g. observe a
+  popover's `visible` property instead of the menu button's `active` state) rather than
+  bumping the feature floor.
 - Supported distributions: Fedora 40+, Ubuntu 24.04 LTS+.
 - Ubuntu 22.04 LTS and Pop!_OS 22.04 are not supported (libadwaita 1.0, incompatible).
 
@@ -100,6 +134,12 @@ Decisions made during a UI audit. Do not regress these without a deliberate reas
   editable input areas.
 - Use `preferences-system-symbolic` for settings access buttons. `emblem-system-symbolic`
   is an emblem icon for file overlays, not a UI control.
+- For the model selector, keep the editable `adw::EntryRow` and attach a `gtk::MenuButton`
+  suffix (`pan-down-symbolic`, `flat`) whose popover lists models fetched from the server,
+  with a refresh button. Do not replace the field with a bare `adw::ComboRow`: the text
+  field must stay usable offline, before an API key is entered, and for models the server
+  does not list. The model list is fetched in the background (never on the GTK thread) and
+  errors stay inside the popover so they do not disturb the main connection-test status.
 
 ## UI Text Conventions
 
@@ -165,10 +205,27 @@ named so translators can reorder them.
 
 For the current MVP, prefer:
 
-- Ollama only
+- OpenAI-compatible chat API only — all providers go through `OpenAiClient`
+  (`/v1/chat/completions` and `/v1/models`). Ollama is the default provider and uses its
+  built-in OpenAI-compatible endpoints; an OpenAI-compatible provider (with API key) is
+  also supported. The `Provider` enum in `model.rs` is the single place to add backends
+  (e.g. a future `llama.cpp` option) — adding a variant only changes UI defaults, not the
+  HTTP client.
 - GNOME custom shortcut or manual CLI invocation
 - copy-back-to-clipboard only
 - XML tag extraction (`<rewrite>…</rewrite>`) for model output — not JSON
+
+Provider decisions made during this work (do not regress without reason):
+
+- The API key is stored in plain text in `config.toml`. The settings UI states this in a
+  caption directly below the API key field. Do not silently move it elsewhere without
+  updating that note (and the README).
+- The unified chat API does not expose `top_k`, so it is not sent and the constant was
+  removed. `temperature`, `top_p`, `stop`, and `max_tokens` are still sent. Re-add a
+  `top_k` default only if a backend that supports it is introduced.
+- The configured endpoint is treated as a base URL; `OpenAiClient::endpoint_url` appends
+  `/v1/...` and tolerates a `/v1` suffix already being present, so both
+  `http://localhost:11434` and `https://api.openai.com/v1` work.
 
 Defer unless explicitly requested:
 
@@ -183,7 +240,7 @@ Defer unless explicitly requested:
 Add or maintain focused tests for:
 
 - prompt generation
-- XML tag extraction in `OllamaClient::parse_rewrite`
+- XML tag extraction in `OpenAiClient::parse_rewrite`
 - config validation
 - CLI parsing
 - small client-level helpers
@@ -204,7 +261,7 @@ These decisions are intentional. Do not regress them without a deliberate reason
 
 ### Output format: XML tags, not JSON
 
-`OllamaClient::parse_rewrite` extracts the rewritten text between `<rewrite>` and
+`OpenAiClient::parse_rewrite` extracts the rewritten text between `<rewrite>` and
 `</rewrite>` tags. This is more robust than JSON for small models because:
 
 - No character escaping is required — quotes, backslashes, and newlines are verbatim.
@@ -214,7 +271,7 @@ Do not revert to JSON output parsing.
 
 ### Stop sequence
 
-`</rewrite>` is registered as a stop sequence in every Ollama request. The model stops
+`</rewrite>` is registered as a stop sequence in every chat completions request. The model stops
 generating as soon as it would emit the closing tag, so the tag itself is absent from the
 response. This prevents trailing commentary and reduces token waste.
 
