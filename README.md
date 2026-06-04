@@ -153,6 +153,24 @@ flatpak-builder --user --install --force-clean flatpak/builddir flatpak/io.githu
 flatpak run io.github.inogo.GwriteAssistant
 ```
 
+### Keyboard shortcut (Flatpak)
+
+The app does not register a global shortcut itself. Add one in GNOME:
+
+1. Open **Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts**.
+2. Click **Add** and set a name, for example `Gwrite Assistant`.
+3. Set **Command** to:
+
+   ```bash
+   flatpak run io.github.inogo.GwriteAssistant --rewrite-selection
+   ```
+
+4. Assign a key combination (for example **Super+Shift+R**). Avoid combos already used by other apps.
+
+To use it: select text in any app, press your shortcut, then edit or rewrite in the popup. The app reads the primary selection first, then the clipboard.
+
+If you installed the Flatpak with `--user`, `flatpak run` still works; you do not need a different command.
+
 Desktop metadata lives under `data/` (`*.desktop`, `*.metainfo.xml`, icons).
 
 ## Development Commands
