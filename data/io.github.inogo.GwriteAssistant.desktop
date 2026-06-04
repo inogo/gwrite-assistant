@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Gwrite Assistant
+GenericName=Writing assistant
+Comment=Rewrite selected text with an AI model
+Exec=gwrite-assistant
+Icon=io.github.inogo.GwriteAssistant
+Categories=Utility;TextEditor;
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.inogo.GwriteAssistant
+Keywords=writing;rewrite;ai;ollama;editor;
+X-GNOME-UsesNotifications=true
+Actions=RewriteSelection;
+
+[Desktop Action RewriteSelection]
+Name=Rewrite selection
+Exec=gwrite-assistant --rewrite-selection

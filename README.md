@@ -36,7 +36,7 @@ Not implemented yet:
 - Global shortcut registration through desktop portals
 - Direct text replacement in other apps
 - `llama.cpp` backend support
-- Packaging metadata such as a desktop file and icon
+- Flathub publication (local Flatpak packaging is available; see below)
 
 ## Supported Distributions
 
@@ -136,6 +136,25 @@ Example defaults:
 - Model: `mistral:latest`
 - Default style: `clarity`
 
+## Flatpak (local install)
+
+To build a user Flatpak for your own machines (install here, copy a bundle elsewhere),
+see [flatpak/README.md](flatpak/README.md). That covers installing `flatpak` and
+`flatpak-builder` on the host, runtimes, the build command, bundling for another PC, and
+how to reach a host Ollama instance from the sandbox.
+
+Quick start from the repository root (after host tools and runtimes — see
+[flatpak/README.md](flatpak/README.md)):
+
+```bash
+# Fedora example: sudo dnf install flatpak flatpak-builder
+flatpak install flathub org.gnome.Platform//50 org.gnome.Sdk//50 org.freedesktop.Sdk.Extension.rust-stable//25.08
+flatpak-builder --user --install --force-clean flatpak/builddir flatpak/io.github.inogo.GwriteAssistant.yml
+flatpak run io.github.inogo.GwriteAssistant
+```
+
+Desktop metadata lives under `data/` (`*.desktop`, `*.metainfo.xml`, icons).
+
 ## Development Commands
 
 Format, lint, and test:
@@ -167,6 +186,13 @@ src/
   ui/
     popup.rs           rewrite popup with style selector
     settings.rs        settings window
+data/
+  io.github.inogo.GwriteAssistant.desktop
+  io.github.inogo.GwriteAssistant.metainfo.xml
+  icons/hicolor/       application icons
+flatpak/
+  io.github.inogo.GwriteAssistant.yml
+  README.md            local Flatpak build instructions
 ```
 
 ## Design Constraints

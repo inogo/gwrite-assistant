@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.inogo.GwriteAssistant</id>
+  <name>Gwrite Assistant</name>
+  <summary>Rewrite selected text with an AI model</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>ISC</project_license>
+  <description>
+    <p>
+      Gwrite Assistant is a native GNOME app that rewrites text from your selection or
+      clipboard using a local Ollama server or any OpenAI-compatible API.
+    </p>
+    <p>
+      Pick a style (clarity, formal, friendly, shorter, or grammar), review the result,
+      and copy it back to the clipboard.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.inogo.GwriteAssistant.desktop</launchable>
+  <developer id="io.github.inogo">
+    <name>inogo</name>
+  </developer>
+  <url type="homepage">https://github.com/inogo/gwrite-assistant</url>
+  <url type="bugtracker">https://github.com/inogo/gwrite-assistant/issues</url>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>Utility</category>
+    <category>TextEditor</category>
+  </categories>
+  <branding>
+    <color type="primary" scheme_preference="light">#3584E4</color>
+    <color type="primary" scheme_preference="dark">#3584E4</color>
+  </branding>
+</component>

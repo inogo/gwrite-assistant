@@ -1,0 +1,44 @@
+# Flatpak manifest for local builds (not intended for Flathub submission as-is).
+# Build from the repository root:
+#   flatpak-builder --user --install --force-clean flatpak/builddir flatpak/io.github.inogo.GwriteAssistant.yml
+id: io.github.inogo.GwriteAssistant
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: gwrite-assistant
+
+finish-args:
+  # HTTP to Ollama / OpenAI-compatible APIs
+  - --share=network
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # Desktop notifications after copy
+  - --talk-name=org.freedesktop.Notifications
+
+modules:
+  - name: gwrite-assistant
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/gwrite-assistant/cargo
+      # Build sandbox has no network by default; cargo needs crates.io on first build.
+      build-args:
+        - --share=network
+    build-commands:
+      - cargo build --release
+      - install -Dm755 target/release/gwrite-assistant ${FLATPAK_DEST}/bin/gwrite-assistant
+      - install -Dm644 data/io.github.inogo.GwriteAssistant.desktop ${FLATPAK_DEST}/share/applications/io.github.inogo.GwriteAssistant.desktop
+      - install -Dm644 data/io.github.inogo.GwriteAssistant.metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.inogo.GwriteAssistant.metainfo.xml
+      - |
+        for size in 16 32 48 64 128 256 512; do
+          install -Dm644 data/icons/hicolor/${size}x${size}/apps/io.github.inogo.GwriteAssistant.png \
+            ${FLATPAK_DEST}/share/icons/hicolor/${size}x${size}/apps/io.github.inogo.GwriteAssistant.png
+        done
+    sources:
+      - type: dir
+        path: ..

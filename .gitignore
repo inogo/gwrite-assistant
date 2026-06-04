@@ -1,1 +1,5 @@
 /target
+/flatpak/builddir
+/flatpak/repo
+/gwrite-assistant.flatpak
+.flatpak-builder
