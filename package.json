@@ -1,0 +1,6 @@
+{
+  "name": "gwrite-assistant-gjs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GNOME writing assistant in GJS"
+}

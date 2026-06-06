@@ -1,0 +1,7 @@
+_build/
+.flatpak-builder/
+flatpak/builddir/
+flatpak/repo/
+.git/
+node_modules/
+*.flatpak

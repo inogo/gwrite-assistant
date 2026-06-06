@@ -1,5 +1,15 @@
+# Rust
 /target
+
+# GJS / Meson
+/_build
+/node_modules
+
+# Flatpak
 /flatpak/builddir
 /flatpak/repo
-/gwrite-assistant.flatpak
+*.flatpak
 .flatpak-builder
+
+# IDE
+.idea/

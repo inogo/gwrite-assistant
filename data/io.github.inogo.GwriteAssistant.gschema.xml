@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="io.github.inogo.GwriteAssistant" path="/io/github/inogo/GwriteAssistant/">
+    <key name="provider" type="s">
+      <default>'ollama'</default>
+      <summary>AI provider key</summary>
+    </key>
+    <key name="endpoint" type="s">
+      <default>'http://localhost:11434'</default>
+      <summary>Server address</summary>
+    </key>
+    <key name="api-key" type="s">
+      <default>''</default>
+      <summary>API key for OpenAI-compatible providers</summary>
+    </key>
+    <key name="model" type="s">
+      <default>'mistral:latest'</default>
+      <summary>Model name</summary>
+    </key>
+    <key name="default-rewrite-mode" type="s">
+      <default>'clarity'</default>
+      <summary>Default rewrite style</summary>
+    </key>
+  </schema>
+</schemalist>

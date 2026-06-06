@@ -1,233 +1,148 @@
 # gwrite-assistant
 
-`gwrite-assistant` is a native GNOME writing assistant built with Rust, GTK 4, and libadwaita.
+Native GNOME writing assistant in GJS (GTK 4 + libadwaita).
 
-The current MVP focuses on a privacy-first local workflow:
+The Rust implementation is archived on the [`rust-port`](https://github.com/inogo/gwrite-assistant/tree/rust-port) branch. Active development of the GJS port is on [`gjs-port`](https://github.com/inogo/gwrite-assistant/tree/gjs-port).
 
-1. Select text in another application.
-2. Run `gwrite-assistant --rewrite-selection`.
-3. The app reads the primary selection or clipboard.
-4. It sends the text to your configured AI model (a local Ollama server by default).
-5. It shows one rewritten version in a native popup with editable source text.
-6. You edit the text, pick a style, rewrite, and copy the result to the clipboard.
+Select text in another app, run `gwrite-assistant --rewrite-selection`, edit and rewrite with your configured AI model, then copy the result to the clipboard.
 
-The app defaults to a local Ollama endpoint. A privacy warning is shown when a remote server is configured, since your text would be sent there.
+## Requirements
 
-## Current Status
+- libadwaita ≥ 1.5 (GNOME 46+)
+- GJS, libsoup 3, Meson
 
-Implemented:
+**Fedora 40+:**
 
-- Native GTK/libadwaita application shell
-- Settings window
-- `--rewrite-selection` CLI mode
-- Clipboard and primary-selection reading
-- Ollama and OpenAI-compatible providers over the chat completions API, with a provider selector
-- Server-backed model picker in settings (lists models from `/v1/models`) alongside a free-text model field
-- XML tag extraction (`<rewrite>…</rewrite>`) for a single rewrite result
-- Rewrite popup with `gtk::DropDown` style selector and keyboard shortcuts
-- `adw::Banner` endpoint warning that collapses when not needed
-- `gtk::ActionBar` bottom toolbar with dynamic button emphasis
-- `adw::Clamp` content width constraint for comfortable reading
-- Local config persistence
-- Focused unit tests for prompt, parsing, config validation, and CLI behavior
+```bash
+sudo dnf install gjs libadwaita libsoup3 meson gtk4-devel libadwaita-devel
+```
 
-Not implemented yet:
+**Ubuntu 24.04 LTS:**
 
-- Global shortcut registration through desktop portals
-- Direct text replacement in other apps
-- `llama.cpp` backend support
-- Flathub publication (local Flatpak packaging is available; see below)
+```bash
+sudo apt install gjs libadwaita-1-dev libsoup-3.0-dev meson libgtk-4-dev
+```
 
-## Supported Distributions
+## Build and install
 
-Requires **libadwaita ≥ 1.5 / GNOME 46** at runtime.
+```bash
+meson setup _build -Dprefix=~/.local
+meson compile -C _build
+meson install -C _build
+```
 
-| Distribution | Minimum version |
+Ensure `~/.local/bin` is on your `PATH`.
+
+## Development
+
+There is no JavaScript compile step — Meson only compiles the GSettings schema and
+installs files. For day-to-day work you can run directly from the source tree without
+reinstalling after every edit.
+
+**First-time setup** (once per clone):
+
+```bash
+meson setup _build -Dprefix=~/.local
+meson compile -C _build
+```
+
+**Run from source** (pick up `src/` changes immediately):
+
+```bash
+GSETTINGS_SCHEMA_DIR=_build/data gjs -m src/main.js
+GSETTINGS_SCHEMA_DIR=_build/data gjs -m src/main.js -- --rewrite-selection
+```
+
+`GSETTINGS_SCHEMA_DIR` points at the compiled schema in the build directory. Installed
+runs (`gwrite-assistant` from `~/.local/bin`) do not need it.
+
+**Logging** (default: `info` — shows messages like "Listing models"):
+
+```bash
+GWRITE_LOG=info GSETTINGS_SCHEMA_DIR=_build/data gjs -m src/main.js
+GWRITE_LOG=debug GSETTINGS_SCHEMA_DIR=_build/data gjs -m src/main.js   # HTTP details
+GWRITE_LOG=error GSETTINGS_SCHEMA_DIR=_build/data gjs -m src/main.js   # errors only
+```
+
+GJS hides `console.info`/`console.debug` by default; the app's `log` module routes
+info-level messages through `console.log` so they appear without `G_MESSAGES_DEBUG`.
+For raw `console.info`/`console.debug`, use `G_MESSAGES_DEBUG=Gjs-Console` instead.
+
+**When to rebuild or reinstall:**
+
+| You changed | Run |
 |---|---|
-| Fedora | 40+ |
-| Ubuntu | 24.04 LTS+ |
+| JavaScript under `src/` | Nothing — re-run `gjs -m src/main.js` |
+| `data/*.gschema.xml` | `meson compile -C _build` |
+| Desktop file, icons, or metainfo | `meson install -C _build` |
+| Want `gwrite-assistant` on your `PATH` or a desktop launcher | `meson install -C _build` |
 
-Ubuntu 22.04 LTS (libadwaita 1.0) and Pop!_OS 22.04 are not supported.
+## Usage
 
-## Prerequisites
-
-Fedora packages (tested on Fedora 44):
-
-```bash
-sudo dnf install gtk4-devel libadwaita-devel glib2-devel
-```
-
-Ubuntu 24.04 LTS packages:
+Open settings:
 
 ```bash
-sudo apt install libgtk-4-dev libadwaita-1-dev
+gwrite-assistant
 ```
 
-Rust toolchain:
+Rewrite selected text:
 
 ```bash
-rustc --version
-cargo --version
+gwrite-assistant --rewrite-selection
 ```
 
-Ollama:
-
-- Running locally, usually at `http://localhost:11434`
-- At least one installed model, for example `mistral:latest`
-
-## Running The App
-
-Open the settings window:
-
-```bash
-cargo run
-```
-
-Open the rewrite-selection flow:
-
-```bash
-cargo run -- --rewrite-selection
-```
-
-## How The Rewrite Flow Works
-
-- The app tries the primary selection first.
-- If that is unavailable, it falls back to the regular clipboard.
-- It pre-fills the rewrite window from the primary selection or clipboard when available, and rewrites automatically if text was found.
-- You can edit the text directly in the popup, choose a style (clarity, formal, friendly, shorter, grammar), and click **Rewrite** or press `Ctrl+Enter`. Changing the style triggers a new rewrite.
-- The UI shows the rewrite below your text.
-- **Copy** copies the result to the clipboard and shows a paste notification.
-
-If no selection is available, copy the text first and try again.
-
-## Providers
-
-The app talks to AI models over the OpenAI-compatible chat API (`/v1/chat/completions`),
-so it works with more than one backend:
-
-- **Ollama** (default) — local, no API key. Ollama exposes OpenAI-compatible endpoints
-  out of the box, so the default `http://localhost:11434` works without extra setup.
-- **OpenAI-compatible** — any other server that speaks the OpenAI API (OpenAI itself,
-  OpenRouter, vLLM, and similar). Select it in settings and enter the server address and
-  an API key.
-
-`llama.cpp` is planned as an additional provider option.
-
-You pick the provider in the settings window. When a remote (non-local) server is
-configured, the app warns you that your text will be sent there.
+Add a GNOME custom shortcut with command `gwrite-assistant --rewrite-selection` for quick access.
 
 ## Configuration
 
-The settings UI stores:
+Settings are stored with GSettings under schema `io.github.inogo.GwriteAssistant`:
 
-- provider (Ollama or OpenAI-compatible)
-- server address (endpoint)
-- API key (for OpenAI-compatible providers)
-- model name (type it in, or pick from the server's model list via the dropdown next to the field)
-- default rewrite style
+- Provider (Ollama or OpenAI-compatible)
+- Server address
+- API key (plain text on disk — shown in settings)
+- Model name
+- Default rewrite style
 
-The config file is stored in the standard XDG config directory for the app. Note that the
-API key is saved in plain text in that file.
-
-Example defaults:
-
-- Provider: `ollama`
-- Endpoint: `http://localhost:11434`
-- Model: `mistral:latest`
-- Default style: `clarity`
-
-## Flatpak (local install)
-
-To build a user Flatpak for your own machines (install here, copy a bundle elsewhere),
-see [flatpak/README.md](flatpak/README.md). That covers installing `flatpak` and
-`flatpak-builder` on the host, runtimes, the build command, bundling for another PC, and
-how to reach a host Ollama instance from the sandbox.
-
-Quick start from the repository root (after host tools and runtimes — see
-[flatpak/README.md](flatpak/README.md)):
+View with:
 
 ```bash
-# Fedora example: sudo dnf install flatpak flatpak-builder
-flatpak install flathub org.gnome.Platform//50 org.gnome.Sdk//50 org.freedesktop.Sdk.Extension.rust-stable//25.08
-flatpak-builder --user --install --force-clean flatpak/builddir flatpak/io.github.inogo.GwriteAssistant.yml
-flatpak run io.github.inogo.GwriteAssistant
+gsettings list-recursively io.github.inogo.GwriteAssistant
 ```
 
-### Keyboard shortcut (Flatpak)
+Flatpak config lives at `~/.var/app/io.github.inogo.GwriteAssistant/config/glib-2.0/settings/`.
 
-The app does not register a global shortcut itself. Add one in GNOME:
-
-1. Open **Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts**.
-2. Click **Add** and set a name, for example `Gwrite Assistant`.
-3. Set **Command** to:
-
-   ```bash
-   flatpak run io.github.inogo.GwriteAssistant --rewrite-selection
-   ```
-
-4. Assign a key combination (for example **Super+Shift+R**). Avoid combos already used by other apps.
-
-To use it: select text in any app, press your shortcut, then edit or rewrite in the popup. The app reads the primary selection first, then the clipboard.
-
-If you installed the Flatpak with `--user`, `flatpak run` still works; you do not need a different command.
-
-Desktop metadata lives under `data/` (`*.desktop`, `*.metainfo.xml`, icons).
-
-## Development Commands
-
-Format, lint, and test:
+## Tests
 
 ```bash
-cargo fmt
-cargo clippy --all-targets -- -D warnings
-cargo test
+meson test -C _build
 ```
 
-## Project Layout
+Or run a single spec:
+
+```bash
+GSETTINGS_SCHEMA_DIR=_build/data gjs -m tests/run-spec.js tests/cli.spec.js
+```
+
+53 unit tests cover CLI parsing, config validation, prompts, clipboard helpers, and LLM response parsing.
+
+## Flatpak
+
+See [flatpak/README.md](flatpak/README.md).
+
+## Project layout
 
 ```text
 src/
-  app.rs               GTK/libadwaita application startup
-  cli.rs               command-line argument parsing
-  config.rs            persisted settings and endpoint validation
-  defaults.rs          hardcoded app identity, sampling, and HTTP timeout constants
-  error.rs             app error types
-  i18n.rs              translation wrapper
-  model.rs             shared data models
-  prompt.rs            LLM prompt construction and language detection
-  prompt_content.rs    LLM prompt strings and user prompt template
-  llm/
-    mod.rs             rewrite service interface
-    openai.rs          OpenAI-compatible HTTP client and response parsing
-  services/
-    clipboard.rs       clipboard and primary-selection access
-  ui/
-    popup.rs           rewrite popup with style selector
-    settings.rs        settings window
-data/
-  io.github.inogo.GwriteAssistant.desktop
-  io.github.inogo.GwriteAssistant.metainfo.xml
-  icons/hicolor/       application icons
+  main.js, app.js, cli.js, config.js, model.js
+  prompt.js, promptContent.js
+  llm/openai.js          # libsoup-3 HTTP client
+  services/clipboard.js
+  ui/settings.js, ui/popup.js
+tests/                   # TAP unit tests via run-spec.js
+data/                    # desktop, metainfo, icons, gschema
 flatpak/
-  io.github.inogo.GwriteAssistant.yml
-  README.md            local Flatpak build instructions
 ```
 
-## Design Constraints
+## Agent documentation
 
-- Keep user text local by default.
-- Do not log selected text.
-- Prefer simple architecture over clever abstractions.
-- Treat Wayland text injection as out of scope for the MVP.
-- Keep the core logic testable and the GTK UI relatively thin.
-
-## Next Good Steps
-
-- Add a desktop file and icon
-- Add a GNOME custom keyboard shortcut for `gwrite-assistant --rewrite-selection`
-- Improve XML tag failure handling when a model returns malformed output
-- Add a fake-client integration test for the rewrite pipeline
-
-## Agent Documentation
-
-If you are working on this project as an AI coding agent, also read `AGENTS.md`.
+See [AGENTS.md](AGENTS.md) for coding conventions when working on this project.
