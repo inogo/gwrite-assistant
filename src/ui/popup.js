@@ -11,6 +11,95 @@ import { log } from '../log.js';
 import * as clipboard from '../services/clipboard.js';
 import * as settings from './settings.js';
 
+let rewriteWindow = null;
+let rewriteController = null;
+
+function tokenFromEnvironVariant(environVariant) {
+    if (!environVariant)
+        return null;
+
+    let variant = environVariant;
+    if (variant.get_type_string() === 'v')
+        variant = variant.get_variant();
+
+    const type = variant.get_type_string();
+    let entries;
+    if (type === 'as')
+        entries = variant.get_strv();
+    else if (type === 'aay')
+        entries = variant.get_bytestring_array();
+    else
+        entries = variant.recursiveUnpack?.() ?? [];
+
+    if (!Array.isArray(entries))
+        return null;
+
+    for (const entry of entries) {
+        if (typeof entry !== 'string')
+            continue;
+        for (const prefix of ['XDG_ACTIVATION_TOKEN=', 'DESKTOP_STARTUP_ID=']) {
+            if (entry.startsWith(prefix))
+                return entry.slice(prefix.length);
+        }
+    }
+
+    return null;
+}
+
+function startupIdFromCommandLine(commandLine) {
+    if (!commandLine)
+        return null;
+
+    const platformData = commandLine.get_platform_data();
+    if (platformData != null) {
+        for (const key of ['activation-token', 'desktop-startup-id']) {
+            const variant = platformData.lookup_value(key, null);
+            if (variant != null) {
+                const value = variant.unpack();
+                if (typeof value === 'string' && value.length > 0)
+                    return value;
+            }
+        }
+
+        const fromEnviron = tokenFromEnvironVariant(
+            platformData.lookup_value('environ', null),
+        );
+        if (fromEnviron)
+            return fromEnviron;
+    }
+
+    for (const key of ['XDG_ACTIVATION_TOKEN', 'DESKTOP_STARTUP_ID']) {
+        const value = commandLine.getenv(key);
+        if (value)
+            return value;
+    }
+
+    return null;
+}
+
+function presentWithActivation(window, commandLine, onPresented = null) {
+    const startupId = startupIdFromCommandLine(commandLine);
+    const remote = commandLine?.get_is_remote() ?? false;
+    if (startupId) {
+        log.debug(`Window activation: token=yes, remote=${remote}`);
+    } else {
+        const platformData = commandLine?.get_platform_data?.();
+        const keys = platformData
+            ? Object.keys(platformData.recursiveUnpack()).join(', ')
+            : '(null)';
+        const environVar = platformData?.lookup_value('environ', null);
+        log.debug(
+            `Window activation: token=no, remote=${remote}, platform_data keys=${keys}, `
+            + `environ_type=${environVar?.get_type_string?.() ?? 'missing'}`,
+        );
+    }
+
+    if (startupId)
+        window.set_startup_id(startupId);
+    window.present();
+    onPresented?.();
+}
+
 function textViewContent(view) {
     const buffer = view.get_buffer();
     const [start, end] = [buffer.get_start_iter(), buffer.get_end_iter()];
@@ -75,9 +164,12 @@ function runRewrite(controller) {
 
     const rewriteMode = activeStyle(controller);
     const config = controller.sharedConfig.value;
+    const generation = controller.loadGeneration;
 
     OpenAiClient.rewrite(input, rewriteMode, config)
         .then(rewrite => {
+            if (generation !== controller.loadGeneration)
+                return;
             setTextViewContent(controller.resultView, rewrite.text);
             controller.currentResult = rewrite.text;
             updateButtonEmphasis(controller);
@@ -88,6 +180,8 @@ function runRewrite(controller) {
             );
         })
         .catch(err => {
+            if (generation !== controller.loadGeneration)
+                return;
             log.error(`Rewrite failed: ${err.message ?? err}`);
             const statusMessage = err.userMessage?.()
                 ?? i18n('Something went wrong. Please try again.');
@@ -95,6 +189,8 @@ function runRewrite(controller) {
             controller.toastOverlay.add_toast(new Adw.Toast({ title: i18n('Something went wrong.') }));
         })
         .finally(() => {
+            if (generation !== controller.loadGeneration)
+                return;
             setBusy(controller, false);
         });
 }
@@ -122,7 +218,10 @@ function acceptResult(app, toastOverlay, window, text) {
     }
 }
 
-function startInitialLoad(controller) {
+function reloadFromSelection(controller) {
+    controller.loadGeneration = (controller.loadGeneration ?? 0) + 1;
+    const generation = controller.loadGeneration;
+
     clearResultView(controller);
     setTextViewContent(controller.sourceView, '');
     controller.rewriteButton.set_sensitive(false);
@@ -132,6 +231,9 @@ function startInitialLoad(controller) {
 
     clipboard.readSelectedText()
         .then(input => {
+            if (generation !== controller.loadGeneration)
+                return;
+
             if (input.trim().length > 0) {
                 setTextViewContent(controller.sourceView, input);
                 runRewrite(controller);
@@ -146,6 +248,9 @@ function startInitialLoad(controller) {
             setBusy(controller, false);
         })
         .catch(err => {
+            if (generation !== controller.loadGeneration)
+                return;
+
             log.error(`Initial clipboard read failed: ${err.message ?? err}`);
             setStatus(
                 controller.statusLabel,
@@ -158,7 +263,33 @@ function startInitialLoad(controller) {
         });
 }
 
-export function present(app, sharedConfig) {
+export function presentOrReload(app, sharedConfig, commandLine = null) {
+    if (rewriteWindow && rewriteController) {
+        const reloadAfterPresent = () => {
+            if (rewriteWindow.is_active) {
+                reloadFromSelection(rewriteController);
+                return;
+            }
+
+            const activationId = rewriteWindow.connect('notify::is-active', () => {
+                if (!rewriteWindow.is_active)
+                    return;
+                rewriteWindow.disconnect(activationId);
+                reloadFromSelection(rewriteController);
+            });
+        };
+        presentWithActivation(rewriteWindow, commandLine, reloadAfterPresent);
+        return;
+    }
+
+    createRewriteWindow(app, sharedConfig, commandLine);
+}
+
+export function present(app, sharedConfig, commandLine = null) {
+    presentOrReload(app, sharedConfig, commandLine);
+}
+
+function createRewriteWindow(app, sharedConfig, commandLine = null) {
     const defaultStyle = sharedConfig.value.defaultRewriteMode;
 
     const window = new Adw.ApplicationWindow({
@@ -290,7 +421,16 @@ export function present(app, sharedConfig) {
         sharedConfig,
         currentResult: null,
         rewriting: false,
+        loadGeneration: 0,
     };
+
+    rewriteWindow = window;
+    rewriteController = controller;
+
+    window.connect('destroy', () => {
+        rewriteWindow = null;
+        rewriteController = null;
+    });
 
     copyButton.connect('clicked', () => {
         if (controller.currentResult !== null)
@@ -340,9 +480,9 @@ export function present(app, sharedConfig) {
     window.connect('notify::is-active', () => {
         if (window.is_active && !fired) {
             fired = true;
-            startInitialLoad(controller);
+            reloadFromSelection(controller);
         }
     });
 
-    window.present();
+    presentWithActivation(window, commandLine);
 }

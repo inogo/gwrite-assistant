@@ -1,7 +1,7 @@
-import Adw from 'gi://Adw?version=1';
-import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
 
-import { parseEnv, StartupMode } from './cli.js';
+import { APPLICATION_FLAGS, GwriteApplication } from './application.js';
+import { parseArgs, StartupMode } from './cli.js';
 import { AppConfig } from './config.js';
 import { APP_ID } from './defaults.js';
 import { log } from './log.js';
@@ -9,14 +9,6 @@ import * as popup from './ui/popup.js';
 import * as settings from './ui/settings.js';
 
 export function run() {
-    let startupMode;
-    try {
-        startupMode = parseEnv();
-    } catch (err) {
-        log.error(err.userMessage());
-        return 1;
-    }
-
     let config;
     try {
         config = AppConfig.load();
@@ -25,18 +17,31 @@ export function run() {
         config = AppConfig.default();
     }
 
-    const app = new Adw.Application({
+    const app = new GwriteApplication({
         application_id: APP_ID,
+        flags: APPLICATION_FLAGS,
     });
 
     const sharedConfig = { value: config };
 
-    app.connect('activate', () => {
-        if (startupMode === StartupMode.RewriteSelection)
-            popup.present(app, sharedConfig);
+    app.connect('command-line', (_app, commandLine) => {
+        let mode;
+        try {
+            mode = parseArgs(commandLine.get_arguments().slice(1));
+        } catch (err) {
+            commandLine.print_literal(`${err.userMessage()}\n`);
+            commandLine.set_exit_status(1);
+            return 1;
+        }
+
+        if (mode === StartupMode.RewriteSelection)
+            popup.presentOrReload(app, sharedConfig, commandLine);
         else
             settings.present(app, sharedConfig);
+
+        commandLine.set_exit_status(0);
+        return 0;
     });
 
-    return app.runAsync([]).then(() => 0).catch(() => 1);
+    return app.runAsync(ARGV).then(() => 0).catch(() => 1);
 }
