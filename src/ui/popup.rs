@@ -1,6 +1,8 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    sync::mpsc::{self, TryRecvError},
+    time::Duration,
 };
 
 use adw::prelude::*;
@@ -8,11 +10,18 @@ use gtk::{gdk, glib};
 
 use crate::{
     config::AppConfig,
+    error::AppError,
     i18n::i18n,
-    llm::{RewriteService, openai::OpenAiClient},
+    llm::{CancelToken, LlmClient, RewriteService},
     model::REWRITE_STYLES,
     services::clipboard,
 };
+
+#[derive(Clone)]
+struct ActiveRequest {
+    id: u64,
+    cancel: CancelToken,
+}
 
 #[derive(Clone)]
 struct RewriteController {
@@ -27,7 +36,8 @@ struct RewriteController {
     rewrite_button: gtk::Button,
     shared_config: Rc<RefCell<AppConfig>>,
     current_result: Rc<RefCell<Option<String>>>,
-    rewriting: Rc<Cell<bool>>,
+    active_request: Rc<RefCell<Option<ActiveRequest>>>,
+    next_request_id: Rc<Cell<u64>>,
 }
 
 pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
@@ -165,7 +175,8 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
         rewrite_button: rewrite_button.clone(),
         shared_config: shared_config.clone(),
         current_result: Rc::new(RefCell::new(None)),
-        rewriting: Rc::new(Cell::new(false)),
+        active_request: Rc::new(RefCell::new(None)),
+        next_request_id: Rc::new(Cell::new(0)),
     };
 
     {
@@ -198,6 +209,14 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
 
     {
         let controller_state = controller_state.clone();
+        window.connect_close_request(move |_| {
+            cancel_active_request(&controller_state);
+            glib::Propagation::Proceed
+        });
+    }
+
+    {
+        let controller_state = controller_state.clone();
         let key_controller = gtk::EventControllerKey::new();
         key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
         key_controller.connect_key_pressed(move |_, key, _, state| {
@@ -224,7 +243,11 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     {
         let controller_state = controller_state.clone();
         rewrite_button.connect_clicked(move |_| {
-            run_rewrite(&controller_state);
+            if controller_state.active_request.borrow().is_some() {
+                cancel_rewrite(&controller_state);
+            } else {
+                run_rewrite(&controller_state);
+            }
         });
     }
 
@@ -359,21 +382,51 @@ fn active_style(controller: &RewriteController) -> String {
         })
 }
 
+fn is_active_request(controller: &RewriteController, id: u64) -> bool {
+    controller
+        .active_request
+        .borrow()
+        .as_ref()
+        .is_some_and(|active| active.id == id)
+}
+
+fn cancel_active_request(controller: &RewriteController) {
+    if let Some(active) = controller.active_request.borrow_mut().take() {
+        active.cancel.cancel();
+    }
+}
+
 fn set_busy(controller: &RewriteController, busy: bool) {
-    controller.rewriting.set(busy);
-    controller.rewrite_button.set_sensitive(!busy);
-    controller.style_dropdown.set_sensitive(!busy);
+    if busy {
+        controller.rewrite_button.set_label(&i18n("Cancel"));
+        controller
+            .rewrite_button
+            .remove_css_class("suggested-action");
+        controller.rewrite_button.set_sensitive(true);
+    } else {
+        controller.rewrite_button.set_label(&i18n("Rewrite"));
+        update_button_emphasis(controller);
+    }
+    // Style stays enabled while rewriting so picking another style can supersede.
+    controller.style_dropdown.set_sensitive(true);
     controller.source_view.set_sensitive(!busy);
     controller
         .copy_button
         .set_sensitive(!busy && controller.current_result.borrow().is_some());
 }
 
-fn run_rewrite(controller: &RewriteController) {
-    if controller.rewriting.get() {
-        return;
-    }
+fn cancel_rewrite(controller: &RewriteController) {
+    cancel_active_request(controller);
+    clear_result_view(controller);
+    set_busy(controller, false);
+    set_status(
+        &controller.status_label,
+        &i18n("Cancelled — edit your text or click Rewrite."),
+        true,
+    );
+}
 
+fn run_rewrite(controller: &RewriteController) {
     let input = text_view_content(&controller.source_view);
     if input.trim().is_empty() {
         set_status(
@@ -384,6 +437,17 @@ fn run_rewrite(controller: &RewriteController) {
         return;
     }
 
+    // A new rewrite supersedes any in-flight request.
+    cancel_active_request(controller);
+
+    let request_id = controller.next_request_id.get().wrapping_add(1);
+    controller.next_request_id.set(request_id);
+    let cancel = CancelToken::new();
+    *controller.active_request.borrow_mut() = Some(ActiveRequest {
+        id: request_id,
+        cancel: cancel.clone(),
+    });
+
     set_busy(controller, true);
     clear_result_view(controller);
     set_status(&controller.status_label, &i18n("Rewriting…"), false);
@@ -391,32 +455,76 @@ fn run_rewrite(controller: &RewriteController) {
     let rewrite_mode = active_style(controller);
     let config = controller.shared_config.borrow().clone();
     let controller = controller.clone();
+    let (tx, rx) = mpsc::channel::<String>();
 
     glib::MainContext::default().spawn_local(async move {
         let config_for_request = config.clone();
+        let cancel_for_worker = cancel.clone();
         let result = gio::spawn_blocking(move || {
-            let client = OpenAiClient;
-            client.rewrite(&input, &rewrite_mode, &config_for_request)
+            let client = LlmClient;
+            client.rewrite(
+                &input,
+                &rewrite_mode,
+                &config_for_request,
+                &cancel_for_worker,
+                &mut |chunk| {
+                    let _ = tx.send(chunk.to_string());
+                },
+            )
         });
+
+        loop {
+            match rx.try_recv() {
+                Ok(text) => {
+                    if is_active_request(&controller, request_id) {
+                        set_text_view_content(&controller.result_view, &text);
+                    }
+                }
+                Err(TryRecvError::Empty) => {
+                    glib::timeout_future(Duration::from_millis(40)).await;
+                }
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+
+        if !is_active_request(&controller, request_id) {
+            return;
+        }
 
         match result.await {
             Ok(Ok(rewrite)) => {
                 set_text_view_content(&controller.result_view, &rewrite.text);
                 *controller.current_result.borrow_mut() = Some(rewrite.text);
+                *controller.active_request.borrow_mut() = None;
                 update_button_emphasis(&controller);
                 set_status(
                     &controller.status_label,
                     &i18n("Ready — copy the result or try another style."),
                     true,
                 );
+                set_busy(&controller, false);
+            }
+            Ok(Err(AppError::Cancelled)) => {
+                // Cancel, supersede, or window close normally resets the UI first.
+                // If this request is still marked active, clear the partial result.
+                if is_active_request(&controller, request_id) {
+                    *controller.active_request.borrow_mut() = None;
+                    clear_result_view(&controller);
+                    set_busy(&controller, false);
+                }
             }
             Ok(Err(err)) => {
+                *controller.active_request.borrow_mut() = None;
+                clear_result_view(&controller);
                 set_status(&controller.status_label, &err.user_message(), false);
                 controller
                     .toast_overlay
                     .add_toast(adw::Toast::new(&i18n("Something went wrong.")));
+                set_busy(&controller, false);
             }
             Err(_) => {
+                *controller.active_request.borrow_mut() = None;
+                clear_result_view(&controller);
                 set_status(
                     &controller.status_label,
                     &i18n("Something went wrong. Please try again."),
@@ -425,10 +533,9 @@ fn run_rewrite(controller: &RewriteController) {
                 controller
                     .toast_overlay
                     .add_toast(adw::Toast::new(&i18n("Something went wrong.")));
+                set_busy(&controller, false);
             }
         }
-
-        set_busy(&controller, false);
     });
 }
 

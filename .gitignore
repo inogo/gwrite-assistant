@@ -1,4 +1,5 @@
 /target
+.idea/
 /flatpak/builddir
 /flatpak/repo
 /gwrite-assistant.flatpak

@@ -12,6 +12,10 @@ pub enum AppError {
     Clipboard(String),
     #[error("Could not reach the server: {0}")]
     Http(String),
+    /// The in-flight rewrite was cancelled or superseded. Control-flow only —
+    /// never shown as a failure toast.
+    #[error("Rewrite cancelled")]
+    Cancelled,
     #[error("File error: {0}")]
     Io(#[from] std::io::Error),
     #[error("Config file error: {0}")]

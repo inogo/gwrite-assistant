@@ -21,7 +21,9 @@ Implemented:
 - Settings window
 - `--rewrite-selection` CLI mode
 - Clipboard and primary-selection reading
-- Ollama and OpenAI-compatible providers over the chat completions API, with a provider selector
+- Ollama and OpenAI-compatible providers, with a provider selector
+- Native Ollama `/api/chat` for rewrites when available (falls back to `/v1/chat/completions`)
+- Streamed rewrite output, with Cancel and style-change superseding
 - Server-backed model picker in settings (lists models from `/v1/models`) alongside a free-text model field
 - XML tag extraction (`<rewrite>…</rewrite>`) for a single rewrite result
 - Rewrite popup with `gtk::DropDown` style selector and keyboard shortcuts
@@ -95,18 +97,24 @@ cargo run -- --rewrite-selection
 - If that is unavailable, it falls back to the regular clipboard.
 - It pre-fills the rewrite window from the primary selection or clipboard when available, and rewrites automatically if text was found.
 - You can edit the text directly in the popup, choose a style (clarity, formal, friendly, shorter, grammar), and click **Rewrite** or press `Ctrl+Enter`. Changing the style triggers a new rewrite.
-- The UI shows the rewrite below your text.
+- The rewrite appears live in the result panel as the model generates it. **Copy** stays disabled until the rewrite finishes.
+- While a rewrite is running, **Rewrite** becomes **Cancel**. Cancel stops the request, clears the result, and lets you edit the text again. Picking a different style cancels the current rewrite and starts a new one. Closing the window also stops an in-flight rewrite.
 - **Copy** copies the result to the clipboard and shows a paste notification.
 
 If no selection is available, copy the text first and try again.
 
 ## Providers
 
-The app talks to AI models over the OpenAI-compatible chat API (`/v1/chat/completions`),
-so it works with more than one backend:
+The app works with more than one backend:
 
-- **Ollama** (default) — local, no API key. Ollama exposes OpenAI-compatible endpoints
-  out of the box, so the default `http://localhost:11434` works without extra setup.
+- **Ollama** (default) — local, no API key. Rewrites prefer Ollama's native
+  `/api/chat` endpoint so the app can cap the context window and turn thinking
+  off. If that path is not available, it falls back to Ollama's OpenAI-compatible
+  `/v1/chat/completions` endpoint. The default `http://localhost:11434` works
+  without extra setup. Model listing still uses `/v1/models`. Before each
+  rewrite, the app unloads models it used earlier in this session, so switching
+  models does not keep several copies resident. Models loaded by other apps on
+  the same Ollama server are left alone.
 - **OpenAI-compatible** — any other server that speaks the OpenAI API (OpenAI itself,
   OpenRouter, vLLM, and similar). Select it in settings and enter the server address and
   an API key.
@@ -186,6 +194,8 @@ cargo test
 ## Project Layout
 
 ```text
+GLOSSARY.md            domain terms
+docs/adr/              architecture decision records
 src/
   app.rs               GTK/libadwaita application startup
   cli.rs               command-line argument parsing
@@ -197,8 +207,11 @@ src/
   prompt.rs            LLM prompt construction and language detection
   prompt_content.rs    LLM prompt strings and user prompt template
   llm/
-    mod.rs             rewrite service interface
+    mod.rs             rewrite service, transport selection, and session cache
+    http.rs            shared HTTP agent and error helpers
+    ollama.rs          native Ollama `/api/chat` streaming client
     openai.rs          OpenAI-compatible HTTP client and response parsing
+    stream.rs          cancellation token and live rewrite-tag filter
   services/
     clipboard.rs       clipboard and primary-selection access
   ui/
@@ -231,3 +244,5 @@ flatpak/
 ## Agent Documentation
 
 If you are working on this project as an AI coding agent, also read `AGENTS.md`.
+Domain terms live in `GLOSSARY.md`. The dual-protocol Ollama decision is recorded
+in `docs/adr/0001-dual-protocol-ollama-transport.md`.

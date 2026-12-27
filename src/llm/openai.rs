@@ -1,4 +1,7 @@
-use std::time::Duration;
+use std::{
+    io::{BufRead, BufReader},
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -9,9 +12,12 @@ use crate::{
     defaults,
     error::AppError,
     i18n::i18n,
-    llm::RewriteService,
+    llm::{
+        CancelToken, RewriteService, StreamTagFilter, finish_rewrite,
+        http::{api_key_state, build_agent, http_status_error, read_body_string},
+    },
     model::RewriteResult,
-    prompt::{build_rewrite_prompt, build_rewrite_system_prompt, language_mismatch},
+    prompt::{build_rewrite_prompt, build_rewrite_system_prompt},
 };
 
 const TARGET: &str = "gwrite_assistant::llm::openai";
@@ -20,8 +26,8 @@ const REWRITE_OPEN: &str = "<rewrite>";
 const REWRITE_CLOSE: &str = "</rewrite>";
 
 /// Client for any OpenAI-API-compatible server, including Ollama's built-in
-/// `/v1` endpoints. The configured provider only changes UI defaults; every
-/// request goes through the chat completions API here.
+/// `/v1` endpoints. Used directly for the OpenAI-compatible provider, and as
+/// the fallback when native Ollama `/api/chat` is not available.
 #[derive(Default)]
 pub struct OpenAiClient;
 
@@ -41,6 +47,11 @@ struct ChatCompletionRequest<'a> {
     max_tokens: u32,
     stop: Vec<&'static str>,
     stream: bool,
+    /// Disables chain-of-thought reasoning on thinking-capable models (e.g. Qwen 3.5,
+    /// Gemma 4 on Ollama) so rewrites stay fast and don't exhaust `max_tokens`.
+    /// Omitted on retry if a server or non-thinking model rejects the field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'static str>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -64,6 +75,27 @@ struct ChatResponseMessage {
 }
 
 #[derive(Debug, Deserialize)]
+struct StreamChunk {
+    #[serde(default)]
+    choices: Vec<StreamChoice>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StreamChoice {
+    finish_reason: Option<String>,
+    #[serde(default)]
+    delta: Option<StreamDelta>,
+    /// Some servers echo a full `message` even on stream chunks.
+    #[serde(default)]
+    message: Option<ChatResponseMessage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StreamDelta {
+    content: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct ModelsResponse {
     #[serde(default)]
     data: Vec<ModelEntry>,
@@ -75,60 +107,25 @@ struct ModelEntry {
     id: String,
 }
 
-/// Estimate a safe token budget for the rewrite output.
-///
-/// Rule of thumb: chars/4 ≈ tokens; allow 2× the input token count plus a small
-/// buffer for the wrapping tag. Clamped to [NUM_PREDICT_MIN, NUM_PREDICT_MAX].
-fn compute_num_predict(input_len: usize) -> u32 {
-    let tokens = input_len / 4;
-    (tokens * 2 + 64).clamp(
-        defaults::NUM_PREDICT_MIN as usize,
-        defaults::NUM_PREDICT_MAX as usize,
-    ) as u32
+/// Returns true when a server rejected `reasoning_effort` with HTTP 400 — for
+/// example Ollama returning `"<model> does not support thinking"` for a
+/// non-thinking model, or OpenAI rejecting the field on `gpt-4o`.
+fn is_reasoning_effort_rejected(status: u16, body: &str) -> bool {
+    if status != 400 {
+        return false;
+    }
+    let lower = body.to_ascii_lowercase();
+    lower.contains("reasoning") || lower.contains("thinking")
 }
 
-/// Build an HTTP agent with connect and whole-request timeouts so a stalled or
-/// unreachable server can never block the UI forever.
-///
-/// `http_status_as_error` is disabled so 4xx/5xx responses come back as a normal
-/// `Response` whose body we can read and log before reporting the error to the user.
-fn build_agent(request_timeout: Duration) -> ureq::Agent {
-    let config = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(
-            defaults::HTTP_CONNECT_TIMEOUT_SECS,
-        )))
-        .timeout_global(Some(request_timeout))
-        .http_status_as_error(false)
-        .build();
-    ureq::Agent::new_with_config(config)
-}
-
-/// Read the response body and return it. If the HTTP status indicates an error
-/// (4xx / 5xx), read up to 512 bytes of the body, log it for debugging, and
-/// return an `AppError::Http` so the caller gets the status plus any context the
-/// server sent (e.g. a rate-limit or auth error message).
+/// Read a models-list response and return the body, or `AppError::Http` on 4xx/5xx.
 fn read_response(mut response: ureq::http::Response<ureq::Body>) -> Result<String, AppError> {
     let status = response.status();
-    let is_error = status.as_u16() >= 400;
-
-    let body = response.body_mut().read_to_string().unwrap_or_default();
-
-    if is_error {
-        // Truncate to avoid flooding the log with a large HTML error page.
-        let snippet = body.chars().take(512).collect::<String>();
-        log::error!(
-            target: TARGET,
-            "HTTP {status} — server response: {snippet}",
-        );
-        return Err(AppError::Http(format!("http status: {status}")));
+    let body = read_body_string(&mut response);
+    if status.as_u16() >= 400 {
+        return Err(http_status_error(TARGET, status, &body));
     }
-
     Ok(body)
-}
-
-/// Describe the API key for logs without ever revealing it.
-fn api_key_state(api_key: &str) -> &'static str {
-    if api_key.is_empty() { "none" } else { "set" }
 }
 
 impl OpenAiClient {
@@ -307,10 +304,17 @@ impl OpenAiClient {
         Ok(RewriteResult { text })
     }
 
-    fn generate(config: &AppConfig, prompt: String, input_len: usize) -> Result<String, AppError> {
+    fn generate(
+        config: &AppConfig,
+        prompt: String,
+        input_len: usize,
+        cancel: &CancelToken,
+        on_chunk: &mut dyn FnMut(&str),
+    ) -> Result<String, AppError> {
         let url = Self::endpoint_url(&config.endpoint, "chat/completions")?;
         let system = build_rewrite_system_prompt();
-        let payload = ChatCompletionRequest {
+        let mut thinking_disabled = true;
+        let mut payload = ChatCompletionRequest {
             model: &config.model,
             messages: vec![
                 ChatMessage {
@@ -324,9 +328,10 @@ impl OpenAiClient {
             ],
             temperature: defaults::DEFAULT_TEMPERATURE,
             top_p: defaults::SAMPLING_TOP_P,
-            max_tokens: compute_num_predict(input_len),
+            max_tokens: defaults::compute_num_predict(input_len, thinking_disabled),
             stop: vec![REWRITE_CLOSE],
-            stream: false,
+            stream: true,
+            reasoning_effort: Some("none"),
         };
 
         log::debug!(
@@ -340,40 +345,189 @@ impl OpenAiClient {
         log::trace!(target: TARGET, "Full prompt:\n{prompt}");
 
         let agent = build_agent(Duration::from_secs(defaults::REWRITE_TIMEOUT_SECS));
-        let mut request = agent.post(url.as_str());
-        if !config.api_key.is_empty() {
-            request = request.header("Authorization", &format!("Bearer {}", config.api_key));
+
+        loop {
+            if cancel.is_cancelled() {
+                return Err(AppError::Cancelled);
+            }
+
+            let mut request = agent.post(url.as_str());
+            if !config.api_key.is_empty() {
+                request = request.header("Authorization", &format!("Bearer {}", config.api_key));
+            }
+
+            let mut response = request.send_json(json!(&payload)).map_err(|err| {
+                log::error!(target: TARGET, "HTTP request failed: {err}");
+                AppError::Http(err.to_string())
+            })?;
+
+            let status = response.status();
+            if status.as_u16() >= 400 {
+                let body = read_body_string(&mut response);
+                if payload.reasoning_effort.is_some()
+                    && is_reasoning_effort_rejected(status.as_u16(), &body)
+                {
+                    log::debug!(
+                        target: TARGET,
+                        "Server rejected reasoning_effort for model={}; retrying without it",
+                        payload.model,
+                    );
+                    payload.reasoning_effort = None;
+                    thinking_disabled = false;
+                    payload.max_tokens =
+                        defaults::compute_num_predict(input_len, thinking_disabled);
+                    continue;
+                }
+                return Err(http_status_error(TARGET, status, &body));
+            }
+
+            log::debug!(target: TARGET, "Rewrite HTTP status: {status}");
+
+            let content_type = response
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+
+            let content = if content_type.contains("text/event-stream")
+                || content_type.contains("ndjson")
+                || content_type.is_empty()
+            {
+                consume_sse(response, cancel, on_chunk)?
+            } else {
+                // Some servers ignore `stream: true` and return a single JSON body.
+                let body = read_body_string(&mut response);
+                log::trace!(target: TARGET, "Raw API response body:\n{body}");
+                Self::extract_content(&body).map_err(|err| {
+                    log::error!(
+                        target: TARGET,
+                        "Failed to parse chat completions response: {err}\nRaw body: {body}",
+                    );
+                    err
+                })?
+            };
+
+            log::debug!(
+                target: TARGET,
+                "Response received — response_chars={}",
+                content.len(),
+            );
+
+            return Ok(content);
+        }
+    }
+}
+
+fn consume_sse(
+    response: ureq::http::Response<ureq::Body>,
+    cancel: &CancelToken,
+    on_chunk: &mut dyn FnMut(&str),
+) -> Result<String, AppError> {
+    let reader = BufReader::new(response.into_body().into_reader());
+    let mut filter = StreamTagFilter::new();
+    let mut finish_reason_length = false;
+    let mut saw_sse = false;
+    let mut leftover_json = String::new();
+
+    for line in reader.lines() {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
         }
 
-        let response = request.send_json(json!(payload)).map_err(|err| {
-            log::error!(target: TARGET, "HTTP request failed: {err}");
+        let line = line.map_err(|err| {
+            log::error!(target: TARGET, "Failed to read SSE stream: {err}");
             AppError::Http(err.to_string())
         })?;
 
-        log::debug!(target: TARGET, "Rewrite HTTP status: {}", response.status());
-
-        let body = read_response(response)?;
-
-        log::trace!(target: TARGET, "Raw API response body:\n{body}");
-
-        let content = Self::extract_content(&body).map_err(|err| {
-            // Log the raw body at error level so parse failures can be diagnosed
-            // without needing to set RUST_LOG=trace.
-            log::error!(
-                target: TARGET,
-                "Failed to parse chat completions response: {err}\nRaw body: {body}",
-            );
-            err
-        })?;
-
-        log::debug!(
-            target: TARGET,
-            "Response received — response_chars={}",
-            content.len(),
-        );
-
-        Ok(content)
+        match parse_sse_line(&line)? {
+            SseEvent::Ignore => {
+                // A server that ignored streaming may send one JSON object with no `data:` prefix.
+                let trimmed = line.trim();
+                if !saw_sse && trimmed.starts_with('{') {
+                    leftover_json.push_str(trimmed);
+                }
+            }
+            SseEvent::Done => {
+                saw_sse = true;
+                break;
+            }
+            SseEvent::Chunk {
+                content,
+                finish_reason,
+            } => {
+                saw_sse = true;
+                if let Some(text) = content.filter(|s| !s.is_empty())
+                    && let Some(display) = filter.push(&text)
+                {
+                    on_chunk(&display);
+                }
+                if finish_reason.as_deref() == Some("length") {
+                    finish_reason_length = true;
+                }
+            }
+        }
     }
+
+    if cancel.is_cancelled() {
+        return Err(AppError::Cancelled);
+    }
+
+    if !saw_sse && !leftover_json.is_empty() {
+        return OpenAiClient::extract_content(&leftover_json);
+    }
+
+    if finish_reason_length {
+        return Err(AppError::Validation(i18n(
+            "The model reached its token limit before finishing. Try shorter text or a model with a larger context window.",
+        )));
+    }
+
+    let raw = filter.raw().to_string();
+    if raw.trim().is_empty() {
+        return Err(AppError::Validation(i18n(
+            "The AI returned an incomplete response. Please try again.",
+        )));
+    }
+    Ok(raw)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SseEvent {
+    Ignore,
+    Done,
+    Chunk {
+        content: Option<String>,
+        finish_reason: Option<String>,
+    },
+}
+
+/// Parse one Server-Sent Events line from `/v1/chat/completions`.
+pub fn parse_sse_line(line: &str) -> Result<SseEvent, AppError> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with(':') {
+        return Ok(SseEvent::Ignore);
+    }
+    let Some(data) = trimmed.strip_prefix("data:") else {
+        return Ok(SseEvent::Ignore);
+    };
+    let data = data.trim();
+    if data == "[DONE]" {
+        return Ok(SseEvent::Done);
+    }
+
+    let chunk: StreamChunk = serde_json::from_str(data)?;
+    let Some(choice) = chunk.choices.into_iter().next() else {
+        return Ok(SseEvent::Ignore);
+    };
+    let content = choice
+        .delta
+        .and_then(|d| d.content)
+        .or_else(|| choice.message.and_then(|m| m.content));
+    Ok(SseEvent::Chunk {
+        content,
+        finish_reason: choice.finish_reason,
+    })
 }
 
 impl RewriteService for OpenAiClient {
@@ -382,6 +536,8 @@ impl RewriteService for OpenAiClient {
         input: &str,
         rewrite_mode: &str,
         config: &AppConfig,
+        cancel: &CancelToken,
+        on_chunk: &mut dyn FnMut(&str),
     ) -> Result<RewriteResult, AppError> {
         log::debug!(
             target: TARGET,
@@ -392,34 +548,19 @@ impl RewriteService for OpenAiClient {
             input.len(),
         );
 
-        let prompt = build_rewrite_prompt(input, rewrite_mode);
-        let response = Self::generate(config, prompt, input.len())?;
-        let result = Self::parse_rewrite(&response);
-
-        match &result {
-            Ok(rewrite) => {
-                if language_mismatch(input, &rewrite.text) {
-                    log::warn!(
-                        target: TARGET,
-                        "Rewrite changed the source language — check your model and prompt"
-                    );
-                } else {
-                    log::info!(target: TARGET, "Parsed rewrite successfully");
-                }
-                result
-            }
-            Err(e) => {
-                log::warn!(target: TARGET, "Rewrite parsing failed: {e}");
-                log::debug!(target: TARGET, "Failing response body:\n{response}");
-                result
-            }
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
         }
+
+        let prompt = build_rewrite_prompt(input, rewrite_mode);
+        let response = Self::generate(config, prompt, input.len(), cancel, on_chunk)?;
+        finish_rewrite(TARGET, input, &response)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::OpenAiClient;
+    use super::{OpenAiClient, SseEvent, parse_sse_line};
 
     #[test]
     fn parses_rewrite_tags() {
@@ -520,30 +661,6 @@ mod tests {
     }
 
     #[test]
-    fn compute_num_predict_clamps_short_input() {
-        use crate::defaults::NUM_PREDICT_MIN;
-        // Short and empty inputs both clamp to the floor.
-        assert_eq!(super::compute_num_predict(0), NUM_PREDICT_MIN);
-        assert_eq!(super::compute_num_predict(100), NUM_PREDICT_MIN);
-    }
-
-    #[test]
-    fn compute_num_predict_scales_with_input() {
-        use crate::defaults::{NUM_PREDICT_MAX, NUM_PREDICT_MIN};
-        let mid = super::compute_num_predict(1000);
-        assert!(
-            mid > NUM_PREDICT_MIN && mid < NUM_PREDICT_MAX,
-            "expected mid-range value, got {mid}"
-        );
-    }
-
-    #[test]
-    fn compute_num_predict_clamps_long_input() {
-        use crate::defaults::NUM_PREDICT_MAX;
-        assert_eq!(super::compute_num_predict(10_000), NUM_PREDICT_MAX);
-    }
-
-    #[test]
     fn builds_chat_url_for_ollama_base_without_v1() {
         let url = OpenAiClient::endpoint_url("http://localhost:11434", "chat/completions").unwrap();
         assert_eq!(url.as_str(), "http://localhost:11434/v1/chat/completions");
@@ -563,7 +680,7 @@ mod tests {
     }
 
     #[test]
-    fn extracts_message_content_from_chat_response() {
+    fn extracts_content_from_chat_response() {
         let body = r#"{
             "choices": [
                 { "finish_reason": "stop", "message": { "role": "assistant", "content": "<rewrite>Hi there" } }
@@ -661,5 +778,101 @@ mod tests {
         }"#;
         let ids = OpenAiClient::extract_model_ids(body).unwrap();
         assert_eq!(ids, vec!["kept"]);
+    }
+
+    #[test]
+    fn serializes_reasoning_effort_when_present_and_omits_when_none() {
+        use serde_json::json;
+
+        let mut payload = super::ChatCompletionRequest {
+            model: "qwen3.5:4b",
+            messages: vec![super::ChatMessage {
+                role: "user",
+                content: "hi",
+            }],
+            temperature: 0.2,
+            top_p: 0.9,
+            max_tokens: 256,
+            stop: vec!["</rewrite>"],
+            stream: true,
+            reasoning_effort: Some("none"),
+        };
+
+        let with_effort = json!(payload);
+        assert_eq!(with_effort["reasoning_effort"], "none");
+        assert_eq!(with_effort["stream"], true);
+
+        payload.reasoning_effort = None;
+        let without_effort = json!(payload);
+        assert!(without_effort.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn detects_ollama_and_openai_reasoning_effort_rejections() {
+        assert!(super::is_reasoning_effort_rejected(
+            400,
+            r#"{"error":{"message":"\"qwen2.5:3b\" does not support thinking"}}"#,
+        ));
+        assert!(super::is_reasoning_effort_rejected(
+            400,
+            r#"{"error":{"message":"Unrecognized request argument supplied: reasoning_effort"}}"#,
+        ));
+        assert!(super::is_reasoning_effort_rejected(
+            400,
+            r#"{"error":{"message":"Unsupported value: 'reasoning_effort' does not support 'none'"}}"#,
+        ));
+    }
+
+    #[test]
+    fn does_not_treat_unrelated_errors_as_reasoning_rejection() {
+        assert!(!super::is_reasoning_effort_rejected(
+            400,
+            r#"{"error":{"message":"model 'missing:latest' not found"}}"#,
+        ));
+        assert!(!super::is_reasoning_effort_rejected(
+            401,
+            r#"{"error":{"message":"reasoning_effort"}}"#,
+        ));
+        assert!(!super::is_reasoning_effort_rejected(
+            500,
+            r#"{"error":{"message":"thinking failed"}}"#,
+        ));
+    }
+
+    #[test]
+    fn parses_sse_content_delta() {
+        let event = parse_sse_line(
+            r#"data: {"choices":[{"delta":{"content":"<rewrite>Hi"},"finish_reason":null}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            event,
+            SseEvent::Chunk {
+                content: Some("<rewrite>Hi".to_string()),
+                finish_reason: None,
+            }
+        );
+    }
+
+    #[test]
+    fn parses_sse_done_and_ignores_comments() {
+        assert_eq!(parse_sse_line("data: [DONE]").unwrap(), SseEvent::Done);
+        assert_eq!(parse_sse_line(": keep-alive").unwrap(), SseEvent::Ignore);
+        assert_eq!(parse_sse_line("").unwrap(), SseEvent::Ignore);
+    }
+
+    #[test]
+    fn parses_sse_length_finish_reason() {
+        let event = parse_sse_line(
+            r#"data: {"choices":[{"delta":{"content":""},"finish_reason":"length"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            event,
+            SseEvent::Chunk {
+                content: Some(String::new()),
+                finish_reason: Some("length".to_string()),
+            }
+        );
     }
 }

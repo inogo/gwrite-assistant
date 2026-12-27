@@ -37,14 +37,16 @@ Keep a layered structure:
 - `src/cli.rs`: command-line parsing
 - `src/config.rs`: config persistence and validation
 - `src/defaults.rs`: hardcoded constants — app identity, default config values, and model
-  sampling parameters (`temperature`, `top_p`, `num_predict` bounds). Single
-  source of truth for tuneable values that are not exposed to the user.
+  sampling parameters (`temperature`, `top_p`, `num_predict` bounds, Ollama `num_ctx`).
+  Single source of truth for tuneable values that are not exposed to the user.
 - `src/i18n.rs`: translation wrapper — all user-visible strings go through here
 - `src/prompt.rs`, `src/model.rs`, `src/error.rs`: core logic types
 - `src/prompt_content.rs`: all LLM prompt strings as named `pub const` values — system
   prompt, style descriptions (`STYLE_*`), language-guard instructions (`LANG_*`), and
   the user prompt template (`USER_PROMPT`). Edit prompt wording here, not in `prompt.rs`.
-- `src/llm/`: model backends and response parsing
+- `src/llm/`: model backends, streaming, cancellation, and response parsing
+  (`openai.rs` for `/v1/chat/completions`, `ollama.rs` for native `/api/chat`,
+  `stream.rs` for live tag filtering, `http.rs` for shared HTTP helpers)
 - `src/services/`: platform services such as clipboard access
 - `src/ui/`: GTK/libadwaita widgets and interaction glue
 
@@ -205,12 +207,14 @@ named so translators can reorder them.
 
 For the current MVP, prefer:
 
-- OpenAI-compatible chat API only — all providers go through `OpenAiClient`
-  (`/v1/chat/completions` and `/v1/models`). Ollama is the default provider and uses its
-  built-in OpenAI-compatible endpoints; an OpenAI-compatible provider (with API key) is
-  also supported. The `Provider` enum in `model.rs` is the single place to add backends
-  (e.g. a future `llama.cpp` option) — adding a variant only changes UI defaults, not the
-  HTTP client.
+- Dual-protocol rewrite transport. When the Ollama provider is selected, rewrite
+  requests try native `/api/chat` first (so the app can send `num_ctx` and
+  `think: false`) and fall back to `/v1/chat/completions` if that path is missing.
+  The OpenAI-compatible provider always uses `/v1/chat/completions`. Model listing
+  and the connection test stay on `GET /v1/models` for both providers. See
+  `docs/adr/0001-dual-protocol-ollama-transport.md`. The `Provider` enum in
+  `model.rs` is the user-facing backend choice; `Transport` in `src/llm/` is the
+  wire protocol. Adding a future `llama.cpp` option is a new `Provider` variant.
 - GNOME custom shortcut or manual CLI invocation
 - copy-back-to-clipboard only
 - XML tag extraction (`<rewrite>…</rewrite>`) for model output — not JSON
@@ -225,7 +229,15 @@ Provider decisions made during this work (do not regress without reason):
   `top_k` default only if a backend that supports it is introduced.
 - The configured endpoint is treated as a base URL; `OpenAiClient::endpoint_url` appends
   `/v1/...` and tolerates a `/v1` suffix already being present, so both
-  `http://localhost:11434` and `https://api.openai.com/v1` work.
+  `http://localhost:11434` and `https://api.openai.com/v1` work. Native Ollama
+  `chat_url` strips a trailing `/v1` before appending `/api/chat`.
+- Rewrite requests stream. Thinking is disabled when the server allows it
+  (`think: false` on native Ollama, `reasoning_effort: "none"` on `/v1`).
+  Rewrite requests omit `keep_alive` so the current model stays loaded for the
+  Ollama server default. Before each Ollama rewrite, models this app used earlier
+  in the session are unloaded via `GET /api/ps` and `POST /api/chat` with
+  `keep_alive: 0`. Models loaded by other clients are left alone.
+  `num_ctx` and `num_predict` floors live in `src/defaults.rs`.
 
 Defer unless explicitly requested:
 
@@ -241,6 +253,11 @@ Add or maintain focused tests for:
 
 - prompt generation
 - XML tag extraction in `OpenAiClient::parse_rewrite`
+- live `<rewrite>` tag filtering for streamed chunks
+- NDJSON and SSE chunk parsers
+- native `/api/chat` URL building and transport-fallback detection
+- Ollama model-name matching used when unloading models this app used earlier
+- `num_ctx` and `num_predict` calculations
 - config validation
 - CLI parsing
 - small client-level helpers

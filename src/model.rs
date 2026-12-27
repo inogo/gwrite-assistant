@@ -9,14 +9,15 @@ pub struct RewriteResult {
     pub text: String,
 }
 
-/// A backend the app can talk to over the OpenAI-compatible chat API.
+/// A backend the app can talk to for rewrite requests.
 ///
-/// Every provider currently uses the same HTTP client; the variant only changes
-/// user-facing defaults (endpoint, whether an API key is needed). A future
-/// `llama.cpp` backend would be added as another variant here.
+/// The variant changes user-facing defaults (endpoint, whether an API key is
+/// needed) and which rewrite transport is preferred. Ollama tries native
+/// `/api/chat` first; the OpenAI-compatible provider uses `/v1/chat/completions`.
+/// A future `llama.cpp` backend would be added as another variant here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
-    /// Local Ollama server. No API key; OpenAI-compatible endpoints on by default.
+    /// Local Ollama server. No API key. Native `/api/chat` is preferred for rewrites.
     Ollama,
     /// Any other OpenAI-API-compatible server (OpenAI, OpenRouter, vLLM, …).
     OpenAiCompatible,
