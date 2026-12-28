@@ -79,7 +79,7 @@ Ollama:
 
 ## Running The App
 
-Open the settings window:
+From the repository root, during development, open the settings window:
 
 ```bash
 cargo run
@@ -90,6 +90,64 @@ Open the rewrite-selection flow:
 ```bash
 cargo run -- --rewrite-selection
 ```
+
+## Native Install
+
+Build a release binary and install it for your user account. This puts
+`gwrite-assistant` on your `PATH` and adds the app to the GNOME menu.
+
+From the repository root:
+
+```bash
+cargo build --release
+install -Dm755 target/release/gwrite-assistant ~/.local/bin/gwrite-assistant
+install -Dm644 data/io.github.inogo.GwriteAssistant.desktop \
+  ~/.local/share/applications/io.github.inogo.GwriteAssistant.desktop
+for size in 16 32 48 64 128 256 512; do
+  install -Dm644 "data/icons/hicolor/${size}x${size}/apps/io.github.inogo.GwriteAssistant.png" \
+    "$HOME/.local/share/icons/hicolor/${size}x${size}/apps/io.github.inogo.GwriteAssistant.png"
+done
+update-desktop-database ~/.local/share/applications
+gtk-update-icon-cache -f ~/.local/share/icons/hicolor
+```
+
+`~/.local/bin` must be on your `PATH`. On Fedora and Ubuntu it usually is after you log
+in again. Check with `command -v gwrite-assistant`.
+
+Then run:
+
+```bash
+gwrite-assistant
+gwrite-assistant --rewrite-selection
+```
+
+To reinstall after a code change, run the same commands again. They overwrite the
+previous binary, desktop file, and icons.
+
+### Keyboard shortcut (native install)
+
+The app does not register a global shortcut itself. Add one in GNOME:
+
+1. Open **Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts**.
+2. Click **Add** and set a name, for example `Gwrite Assistant`.
+3. Set **Command** to `gwrite-assistant --rewrite-selection`.
+4. Assign a key combination (for example **Super+Shift+R**). Avoid combos already used by other apps.
+
+### Uninstall (native install)
+
+```bash
+rm -f ~/.local/bin/gwrite-assistant
+rm -f ~/.local/share/applications/io.github.inogo.GwriteAssistant.desktop
+rm -f ~/.local/share/icons/hicolor/*/apps/io.github.inogo.GwriteAssistant.png
+update-desktop-database ~/.local/share/applications
+gtk-update-icon-cache -f ~/.local/share/icons/hicolor
+```
+
+Settings stay in `~/.config/gwriteassistant/config.toml` unless you delete that file.
+
+If you also installed the Flatpak, remove that separately; see
+[flatpak/README.md](flatpak/README.md). A leftover copy in `~/.local` can hide the
+Flatpak, because `~/.local/bin` and `~/.local/share/applications` are searched first.
 
 ## How The Rewrite Flow Works
 
@@ -134,8 +192,10 @@ The settings UI stores:
 - model name (type it in, or pick from the server's model list via the dropdown next to the field)
 - default rewrite style
 
-The config file is stored in the standard XDG config directory for the app. Note that the
-API key is saved in plain text in that file.
+The native app stores its config at `~/.config/gwriteassistant/config.toml`. The Flatpak
+stores a separate copy at
+`~/.var/app/io.github.inogo.GwriteAssistant/config/gwriteassistant/config.toml`.
+Note that the API key is saved in plain text in that file.
 
 Example defaults:
 
@@ -178,6 +238,15 @@ The app does not register a global shortcut itself. Add one in GNOME:
 To use it: select text in any app, press your shortcut, then edit or rewrite in the popup. The app reads the primary selection first, then the clipboard.
 
 If you installed the Flatpak with `--user`, `flatpak run` still works; you do not need a different command.
+
+To uninstall the Flatpak:
+
+```bash
+flatpak uninstall --user io.github.inogo.GwriteAssistant
+```
+
+Add `--delete-data` if you also want to remove the Flatpak settings. Full cleanup,
+including build leftovers, is in [flatpak/README.md](flatpak/README.md).
 
 Desktop metadata lives under `data/` (`*.desktop`, `*.metainfo.xml`, icons).
 
@@ -236,7 +305,6 @@ flatpak/
 
 ## Next Good Steps
 
-- Add a desktop file and icon
 - Add a GNOME custom keyboard shortcut for `gwrite-assistant --rewrite-selection`
 - Improve XML tag failure handling when a model returns malformed output
 - Add a fake-client integration test for the rewrite pipeline

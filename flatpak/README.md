@@ -95,7 +95,7 @@ flatpak run io.github.inogo.GwriteAssistant --rewrite-selection
 
 Config is stored inside the sandbox at:
 
-`~/.var/app/io.github.inogo.GwriteAssistant/config/GwriteAssistant/config.toml`
+`~/.var/app/io.github.inogo.GwriteAssistant/config/gwriteassistant/config.toml`
 
 ## Copy to another computer (offline bundle)
 
@@ -136,7 +136,21 @@ add `cargo-sources.json` to the module `sources`, and set `CARGO_NET_OFFLINE=tru
 
 ## Clean up
 
+Remove the installed app:
+
+```bash
+flatpak uninstall --user io.github.inogo.GwriteAssistant
+```
+
+Add `--delete-data` to also remove sandbox settings under
+`~/.var/app/io.github.inogo.GwriteAssistant`.
+
+Remove local build leftovers from the repository root:
+
 ```bash
 rm -rf flatpak/builddir flatpak/repo gwrite-assistant.flatpak
-flatpak uninstall io.github.inogo.GwriteAssistant
 ```
+
+A native install in `~/.local` is separate. Uninstall that with the commands in the
+main [README.md](../README.md). If both are present, the native copy can hide the
+Flatpak from the app menu and from the `gwrite-assistant` command.
