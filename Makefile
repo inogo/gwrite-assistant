@@ -4,6 +4,7 @@
 APP_ID      := io.github.inogo.GwriteAssistant
 BIN_NAME    := gwrite-assistant
 PREFIX      ?= $(HOME)/.local
+TARGET_DIR  := $(or $(CARGO_TARGET_DIR),target)
 VERSION     := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
 ICON_SIZES  := 16 32 48 64 128 256 512
 FLATPAK_MANIFEST := flatpak/$(APP_ID).yml
@@ -69,7 +70,7 @@ check:
 	cargo test
 
 install: release
-	install -Dm755 target/release/$(BIN_NAME) $(PREFIX)/bin/$(BIN_NAME)
+	install -Dm755 $(TARGET_DIR)/release/$(BIN_NAME) $(PREFIX)/bin/$(BIN_NAME)
 	install -Dm644 data/$(APP_ID).desktop \
 		$(PREFIX)/share/applications/$(APP_ID).desktop
 	install -Dm644 data/$(APP_ID).metainfo.xml \
