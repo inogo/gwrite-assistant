@@ -30,4 +30,12 @@
     <color type="primary" scheme_preference="light">#3584E4</color>
     <color type="primary" scheme_preference="dark">#3584E4</color>
   </branding>
+  <releases>
+    <release version="0.1.0" date="2026-12-30">
+      <description>
+        <p>First packaged version of Gwrite Assistant.</p>
+      </description>
+    </release>
+  </releases>
 </component>
+

@@ -26,6 +26,11 @@ pub fn present(app: &adw::Application, shared_config: Rc<RefCell<AppConfig>>) {
     let toolbar_view = adw::ToolbarView::new();
 
     let header = adw::HeaderBar::new();
+    // Version is a number from Cargo.toml, so it stays out of i18n.
+    header.set_title_widget(Some(&adw::WindowTitle::new(
+        &i18n("Settings"),
+        defaults::VERSION,
+    )));
 
     let warning_banner = adw::Banner::new("");
     if let Some(text) = current.endpoint_warning() {

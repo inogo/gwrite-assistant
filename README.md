@@ -31,6 +31,7 @@ Implemented:
 - `gtk::ActionBar` bottom toolbar with dynamic button emphasis
 - `adw::Clamp` content width constraint for comfortable reading
 - Local config persistence
+- App version in the settings header, `--version`, and `CHANGELOG.md`
 - Focused unit tests for prompt, parsing, config validation, and CLI behavior
 
 Not implemented yet:
@@ -82,14 +83,24 @@ Ollama:
 From the repository root, during development, open the settings window:
 
 ```bash
-cargo run
+make run
+# or: cargo run
 ```
 
 Open the rewrite-selection flow:
 
 ```bash
-cargo run -- --rewrite-selection
+make rewrite
+# or: cargo run -- --rewrite-selection
 ```
+
+Print the app version:
+
+```bash
+cargo run -- --version
+```
+
+The settings window also shows the version under the title.
 
 ## Native Install
 
@@ -99,17 +110,11 @@ Build a release binary and install it for your user account. This puts
 From the repository root:
 
 ```bash
-cargo build --release
-install -Dm755 target/release/gwrite-assistant ~/.local/bin/gwrite-assistant
-install -Dm644 data/io.github.inogo.GwriteAssistant.desktop \
-  ~/.local/share/applications/io.github.inogo.GwriteAssistant.desktop
-for size in 16 32 48 64 128 256 512; do
-  install -Dm644 "data/icons/hicolor/${size}x${size}/apps/io.github.inogo.GwriteAssistant.png" \
-    "$HOME/.local/share/icons/hicolor/${size}x${size}/apps/io.github.inogo.GwriteAssistant.png"
-done
-update-desktop-database ~/.local/share/applications
-gtk-update-icon-cache -f ~/.local/share/icons/hicolor
+make install
 ```
+
+That installs into `~/.local`. Override the prefix with `make install PREFIX=/usr/local`
+if you need a different location.
 
 `~/.local/bin` must be on your `PATH`. On Fedora and Ubuntu it usually is after you log
 in again. Check with `command -v gwrite-assistant`.
@@ -119,10 +124,11 @@ Then run:
 ```bash
 gwrite-assistant
 gwrite-assistant --rewrite-selection
+gwrite-assistant --version
 ```
 
-To reinstall after a code change, run the same commands again. They overwrite the
-previous binary, desktop file, and icons.
+To reinstall after a code change, run `make install` again. It overwrites the
+previous binary, desktop file, icons, and AppStream metadata.
 
 ### Keyboard shortcut (native install)
 
@@ -136,11 +142,7 @@ The app does not register a global shortcut itself. Add one in GNOME:
 ### Uninstall (native install)
 
 ```bash
-rm -f ~/.local/bin/gwrite-assistant
-rm -f ~/.local/share/applications/io.github.inogo.GwriteAssistant.desktop
-rm -f ~/.local/share/icons/hicolor/*/apps/io.github.inogo.GwriteAssistant.png
-update-desktop-database ~/.local/share/applications
-gtk-update-icon-cache -f ~/.local/share/icons/hicolor
+make uninstall
 ```
 
 Settings stay in `~/.config/gwriteassistant/config.toml` unless you delete that file.
@@ -217,8 +219,8 @@ Quick start from the repository root (after host tools and runtimes — see
 ```bash
 # Fedora example: sudo dnf install flatpak flatpak-builder
 flatpak install flathub org.gnome.Platform//50 org.gnome.Sdk//50 org.freedesktop.Sdk.Extension.rust-stable//25.08
-flatpak-builder --user --install --force-clean flatpak/builddir flatpak/io.github.inogo.GwriteAssistant.yml
-flatpak run io.github.inogo.GwriteAssistant
+make flatpak
+make flatpak-run
 ```
 
 ### Keyboard shortcut (Flatpak)
@@ -250,9 +252,42 @@ including build leftovers, is in [flatpak/README.md](flatpak/README.md).
 
 Desktop metadata lives under `data/` (`*.desktop`, `*.metainfo.xml`, icons).
 
+## Version And Changelog
+
+The app version lives in `Cargo.toml`. The settings header, `--version`, and
+AppStream metadata all read from that value (directly or through `make bump`).
+
+See what changed in [CHANGELOG.md](CHANGELOG.md):
+
+```bash
+make changelog
+make version
+```
+
+To prepare a release:
+
+1. Write the user-facing notes under `## [Unreleased]` in `CHANGELOG.md`.
+2. Run `make bump NEW_VERSION=0.2.0` (use the next version number).
+3. Rebuild or reinstall so the running app picks up the new version.
+
+`make bump` updates `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, and
+`data/io.github.inogo.GwriteAssistant.metainfo.xml`.
+
 ## Development Commands
 
+List every helper:
+
+```bash
+make help
+```
+
 Format, lint, and test:
+
+```bash
+make check
+```
+
+The same checks without Make:
 
 ```bash
 cargo fmt
@@ -263,8 +298,12 @@ cargo test
 ## Project Layout
 
 ```text
+CHANGELOG.md           release notes
 GLOSSARY.md            domain terms
+Makefile               build, install, Flatpak, and version helpers
 docs/adr/              architecture decision records
+scripts/
+  bump-version.py      stamps a new version across project files
 src/
   app.rs               GTK/libadwaita application startup
   cli.rs               command-line argument parsing

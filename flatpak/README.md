@@ -64,7 +64,8 @@ and pick the `org.freedesktop.Sdk.Extension.rust-stable` branch shown for that r
 From the **repository root**:
 
 ```bash
-flatpak-builder --user --install --force-clean flatpak/builddir flatpak/io.github.inogo.GwriteAssistant.yml
+make flatpak
+# or: flatpak-builder --user --install --force-clean flatpak/builddir flatpak/io.github.inogo.GwriteAssistant.yml
 ```
 
 The first build downloads Rust crates from the internet during the compile step. The
@@ -89,7 +90,7 @@ while building. For fully offline or reproducible builds, use vendored sources i
 Run the app:
 
 ```bash
-flatpak run io.github.inogo.GwriteAssistant
+make flatpak-run
 flatpak run io.github.inogo.GwriteAssistant --rewrite-selection
 ```
 
@@ -102,8 +103,10 @@ Config is stored inside the sandbox at:
 On the build machine:
 
 ```bash
-flatpak-builder --repo=flatpak/repo --force-clean flatpak/builddir flatpak/io.github.inogo.GwriteAssistant.yml
-flatpak build-bundle flatpak/repo gwrite-assistant.flatpak io.github.inogo.GwriteAssistant
+make flatpak-bundle
+# or:
+# flatpak-builder --repo=flatpak/repo --force-clean flatpak/builddir flatpak/io.github.inogo.GwriteAssistant.yml
+# flatpak build-bundle flatpak/repo gwrite-assistant.flatpak io.github.inogo.GwriteAssistant
 ```
 
 Copy `gwrite-assistant.flatpak` to the other machine. That machine only needs
@@ -148,7 +151,8 @@ Add `--delete-data` to also remove sandbox settings under
 Remove local build leftovers from the repository root:
 
 ```bash
-rm -rf flatpak/builddir flatpak/repo gwrite-assistant.flatpak
+make clean
+# or: rm -rf flatpak/builddir flatpak/repo gwrite-assistant.flatpak
 ```
 
 A native install in `~/.local` is separate. Uninstall that with the commands in the

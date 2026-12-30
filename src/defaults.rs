@@ -4,6 +4,10 @@ pub const APP_QUALIFIER: &str = "io.github";
 pub const APP_ORGANIZATION: &str = "inogo";
 pub const APP_NAME: &str = "GwriteAssistant";
 
+/// Package version from `Cargo.toml`. Shown in the settings header and `--version`.
+/// Bump it with `make bump NEW_VERSION=x.y.z`; do not hardcode the number elsewhere.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Default provider key. Must match a `Provider` variant key in `model.rs`.
 pub const DEFAULT_PROVIDER: &str = "ollama";
 
@@ -127,6 +131,12 @@ mod tests {
             OLLAMA_NUM_CTX_MIN
         );
         assert_eq!(compute_num_ctx(2000, 512), OLLAMA_NUM_CTX_MIN);
+    }
+
+    #[test]
+    fn version_comes_from_cargo_package() {
+        assert_eq!(super::VERSION, env!("CARGO_PKG_VERSION"));
+        assert!(!super::VERSION.is_empty());
     }
 
     #[test]

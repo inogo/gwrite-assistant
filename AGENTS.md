@@ -39,6 +39,7 @@ Keep a layered structure:
 - `src/defaults.rs`: hardcoded constants — app identity, default config values, and model
   sampling parameters (`temperature`, `top_p`, `num_predict` bounds, Ollama `num_ctx`).
   Single source of truth for tuneable values that are not exposed to the user.
+  `VERSION` is read from `Cargo.toml` via `CARGO_PKG_VERSION`.
 - `src/i18n.rs`: translation wrapper — all user-visible strings go through here
 - `src/prompt.rs`, `src/model.rs`, `src/error.rs`: core logic types
 - `src/prompt_content.rs`: all LLM prompt strings as named `pub const` values — system
@@ -260,6 +261,7 @@ Add or maintain focused tests for:
 - `num_ctx` and `num_predict` calculations
 - config validation
 - CLI parsing
+- app version wiring (`defaults::VERSION` matches `CARGO_PKG_VERSION`)
 - small client-level helpers
 
 Avoid over-investing in fragile desktop UI automation unless the user asks for it.
@@ -267,10 +269,10 @@ Avoid over-investing in fragile desktop UI automation unless the user asks for i
 Before finishing substantial code changes, prefer running:
 
 ```bash
-cargo fmt
-cargo clippy --all-targets -- -D warnings
-cargo test
+make check
 ```
+
+`make check` runs `cargo fmt --check`, clippy with `-D warnings`, and `cargo test`.
 
 ## Prompt Design Conventions
 
@@ -346,6 +348,20 @@ small models ignore them.
 If a new style is added to `REWRITE_STYLES` in `model.rs`:
 1. Add a `STYLE_*` constant in `src/prompt_content.rs` with a concrete instruction.
 2. Add a matching arm in `style_description()` in `src/prompt.rs`.
+
+## Version And Changelog
+
+The app version lives in `Cargo.toml` (`package.version`). UI and CLI read
+`defaults::VERSION`. Keep the settings-header subtitle as the raw version number
+so it stays locale-neutral.
+
+Write upcoming user-facing notes under `## [Unreleased]` in `CHANGELOG.md`.
+Ship a version with `make bump NEW_VERSION=x.y.z`. That updates `Cargo.toml`,
+`Cargo.lock`, `CHANGELOG.md`, and the AppStream release list. Do not bump those
+files by hand.
+
+When behavior changes in a user-visible way, add a note under Unreleased and
+update `README.md`.
 
 ## Documentation Expectations
 

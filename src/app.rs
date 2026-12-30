@@ -3,18 +3,30 @@ use std::{cell::RefCell, rc::Rc};
 use gtk::prelude::*;
 
 use crate::{
-    cli::{self, StartupMode},
+    cli::{self, CliCommand, StartupMode},
     config::AppConfig,
     defaults, ui,
 };
 
 pub fn run() -> glib::ExitCode {
-    let startup_mode = match cli::parse_env() {
-        Ok(mode) => mode,
+    let command = match cli::parse_env() {
+        Ok(command) => command,
         Err(err) => {
             eprintln!("{}", err.user_message());
             return glib::ExitCode::FAILURE;
         }
+    };
+
+    let startup_mode = match command {
+        CliCommand::Help => {
+            println!("{}", cli::help_text());
+            return glib::ExitCode::SUCCESS;
+        }
+        CliCommand::Version => {
+            println!("{}", cli::version_text());
+            return glib::ExitCode::SUCCESS;
+        }
+        CliCommand::Run(mode) => mode,
     };
 
     let config = match AppConfig::load() {
