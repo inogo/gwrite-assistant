@@ -2,6 +2,7 @@
 name = "gwrite-assistant"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.92"
 description = "A small GNOME desktop writing assistant powered by local Ollama or OpenAI-compatible models"
 repository = "https://github.com/inogo/gwrite-assistant"
 homepage = "https://github.com/inogo/gwrite-assistant"

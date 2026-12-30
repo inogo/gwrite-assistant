@@ -1,45 +1,48 @@
-# gwrite-assistant
+<p align="center">
+  <img src="data/icons/hicolor/128x128/apps/io.github.inogo.GwriteAssistant.png" alt="Gwrite Assistant icon" width="96" height="96">
+</p>
 
-`gwrite-assistant` is a native GNOME writing assistant built with Rust, GTK 4, and libadwaita.
+<h1 align="center">Gwrite Assistant</h1>
 
-The current MVP focuses on a privacy-first local workflow:
+<p align="center">
+  A small, privacy-first GNOME writing assistant built with Rust, GTK 4, and libadwaita.
+</p>
 
-1. Select text in another application.
-2. Run `gwrite-assistant --rewrite-selection`.
-3. The app reads the primary selection or clipboard.
-4. It sends the text to your configured AI model (a local Ollama server by default).
-5. It shows one rewritten version in a native popup with editable source text.
-6. You edit the text, pick a style, rewrite, and copy the result to the clipboard.
+<p align="center">
+  <a href="https://github.com/inogo/gwrite-assistant/actions/workflows/ci.yml">
+    <img src="https://github.com/inogo/gwrite-assistant/actions/workflows/ci.yml/badge.svg" alt="CI">
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-ISC-blue.svg" alt="License: ISC">
+  </a>
+  <img src="https://img.shields.io/badge/GTK-4%20%2F%20libadwaita%201.5%2B-4a86cf.svg" alt="GTK 4 / libadwaita 1.5+">
+  <img src="https://img.shields.io/badge/rust-1.92%2B-orange.svg" alt="Rust 1.92+">
+</p>
 
-The app defaults to a local Ollama endpoint. A privacy warning is shown when a remote server is configured, since your text would be sent there.
+<p align="center">
+  <img src="docs/screenshots/popup.png" alt="Gwrite Assistant rewrite popup" width="540">
+</p>
 
-## Current Status
+**Gwrite Assistant** lets you rewrite text from any application using a local [Ollama](https://ollama.com/) server or any OpenAI-compatible API, directly from a native GNOME popup.
 
-Implemented:
+1. Select text in any application.
+2. Trigger `gwrite-assistant --rewrite-selection` (for example via a GNOME keyboard shortcut).
+3. The app reads the primary selection (or falls back to the clipboard) and streams a rewrite.
+4. Edit the text, switch styles, and click **Copy** to put the result back on your clipboard.
 
-- Native GTK/libadwaita application shell
-- Settings window
-- `--rewrite-selection` CLI mode
-- Clipboard and primary-selection reading
-- Ollama and OpenAI-compatible providers, with a provider selector
-- Native Ollama `/api/chat` for rewrites when available (falls back to `/v1/chat/completions`)
-- Streamed rewrite output, with Cancel and style-change superseding
-- Server-backed model picker in settings (lists models from `/v1/models`) alongside a free-text model field
-- XML tag extraction (`<rewrite>…</rewrite>`) for a single rewrite result
-- Rewrite popup with `gtk::DropDown` style selector and keyboard shortcuts
-- `adw::Banner` endpoint warning that collapses when not needed
-- `gtk::ActionBar` bottom toolbar with dynamic button emphasis
-- `adw::Clamp` content width constraint for comfortable reading
-- Local config persistence
-- App version in the settings header, `--version`, and `CHANGELOG.md`
-- Focused unit tests for prompt, parsing, config validation, and CLI behavior
+The app defaults to a local Ollama endpoint (`http://localhost:11434`). When a remote server is configured, a warning banner reminds you that your text will leave your machine.
 
-Not implemented yet:
+## Features
 
-- Global shortcut registration through desktop portals
-- Direct text replacement in other apps
-- `llama.cpp` backend support
-- Flathub publication (local Flatpak packaging is available; see below)
+- **Native GNOME UI** built with GTK 4 and libadwaita (following GNOME HIG conventions).
+- **Local-first & privacy-conscious**: defaults to local Ollama, never logs selected text, and warns clearly for non-localhost endpoints.
+- **Multiple backends**:
+  - **Ollama** (default) — uses native `/api/chat` when available (with automatic fallback to `/v1/chat/completions`), disables thinking where supported, caps context size on laptops, and unloads models previously loaded by this app when you switch models.
+  - **OpenAI-compatible** — works with OpenAI, OpenRouter, vLLM, and other `/v1/chat/completions` endpoints.
+- **Five built-in rewrite styles**: clarity, formal, friendly, shorter, and grammar.
+- **Live streaming output** with Cancel support, style-change superseding, and `Ctrl+Enter` shortcut.
+- **Server-backed model picker** in settings alongside a free-text model field.
+- **Primary selection with clipboard fallback** so it works reliably across Wayland apps.
 
 ## Supported Distributions
 
@@ -66,46 +69,23 @@ Ubuntu 24.04 LTS packages:
 sudo apt install libgtk-4-dev libadwaita-1-dev
 ```
 
-Rust toolchain:
+Rust toolchain (**1.92+**):
 
 ```bash
 rustc --version
 cargo --version
 ```
 
-Ollama:
+Ollama (for the default local setup):
 
 - Running locally, usually at `http://localhost:11434`
 - At least one installed model, for example `mistral:latest`
 
-## Running The App
+## Installation
 
-From the repository root, during development, open the settings window:
+### Native install (user account)
 
-```bash
-make run
-# or: cargo run
-```
-
-Open the rewrite-selection flow:
-
-```bash
-make rewrite
-# or: cargo run -- --rewrite-selection
-```
-
-Print the app version:
-
-```bash
-cargo run -- --version
-```
-
-The settings window also shows the version under the title.
-
-## Native Install
-
-Build a release binary and install it for your user account. This puts
-`gwrite-assistant` on your `PATH` and adds the app to the GNOME menu.
+Build a release binary and install it for your user account. This puts `gwrite-assistant` on your `PATH` and adds the app to the GNOME menu.
 
 From the repository root:
 
@@ -113,11 +93,9 @@ From the repository root:
 make install
 ```
 
-That installs into `~/.local`. Override the prefix with `make install PREFIX=/usr/local`
-if you need a different location.
+That installs into `~/.local`. Override the prefix with `make install PREFIX=/usr/local` if you need a different location.
 
-`~/.local/bin` must be on your `PATH`. On Fedora and Ubuntu it usually is after you log
-in again. Check with `command -v gwrite-assistant`.
+`~/.local/bin` must be on your `PATH` (on Fedora and Ubuntu it usually is after logging in again; verify with `command -v gwrite-assistant`).
 
 Then run:
 
@@ -127,10 +105,9 @@ gwrite-assistant --rewrite-selection
 gwrite-assistant --version
 ```
 
-To reinstall after a code change, run `make install` again. It overwrites the
-previous binary, desktop file, icons, and AppStream metadata.
+To reinstall after a code change, run `make install` again. It overwrites the previous binary, desktop file, icons, and AppStream metadata.
 
-### Keyboard shortcut (native install)
+#### Keyboard shortcut (native install)
 
 The app does not register a global shortcut itself. Add one in GNOME:
 
@@ -139,7 +116,7 @@ The app does not register a global shortcut itself. Add one in GNOME:
 3. Set **Command** to `gwrite-assistant --rewrite-selection`.
 4. Assign a key combination (for example **Super+Shift+R**). Avoid combos already used by other apps.
 
-### Uninstall (native install)
+#### Uninstall (native install)
 
 ```bash
 make uninstall
@@ -147,74 +124,13 @@ make uninstall
 
 Settings stay in `~/.config/gwriteassistant/config.toml` unless you delete that file.
 
-If you also installed the Flatpak, remove that separately; see
-[flatpak/README.md](flatpak/README.md). A leftover copy in `~/.local` can hide the
-Flatpak, because `~/.local/bin` and `~/.local/share/applications` are searched first.
+If you also installed the Flatpak, remove that separately; see [flatpak/README.md](flatpak/README.md). A leftover copy in `~/.local` can hide the Flatpak, because `~/.local/bin` and `~/.local/share/applications` are searched first.
 
-## How The Rewrite Flow Works
+### Flatpak (local build)
 
-- The app tries the primary selection first.
-- If that is unavailable, it falls back to the regular clipboard.
-- It pre-fills the rewrite window from the primary selection or clipboard when available, and rewrites automatically if text was found.
-- You can edit the text directly in the popup, choose a style (clarity, formal, friendly, shorter, grammar), and click **Rewrite** or press `Ctrl+Enter`. Changing the style triggers a new rewrite.
-- The rewrite appears live in the result panel as the model generates it. **Copy** stays disabled until the rewrite finishes.
-- While a rewrite is running, **Rewrite** becomes **Cancel**. Cancel stops the request, clears the result, and lets you edit the text again. Picking a different style cancels the current rewrite and starts a new one. Closing the window also stops an in-flight rewrite.
-- **Copy** copies the result to the clipboard and shows a paste notification.
+To build a user Flatpak for your own machines (install locally or export a `.flatpak` bundle for another computer), see [flatpak/README.md](flatpak/README.md). That guide covers host tools, runtimes, bundling, and connecting to a host Ollama instance from the sandbox.
 
-If no selection is available, copy the text first and try again.
-
-## Providers
-
-The app works with more than one backend:
-
-- **Ollama** (default) — local, no API key. Rewrites prefer Ollama's native
-  `/api/chat` endpoint so the app can cap the context window and turn thinking
-  off. If that path is not available, it falls back to Ollama's OpenAI-compatible
-  `/v1/chat/completions` endpoint. The default `http://localhost:11434` works
-  without extra setup. Model listing still uses `/v1/models`. Before each
-  rewrite, the app unloads models it used earlier in this session, so switching
-  models does not keep several copies resident. Models loaded by other apps on
-  the same Ollama server are left alone.
-- **OpenAI-compatible** — any other server that speaks the OpenAI API (OpenAI itself,
-  OpenRouter, vLLM, and similar). Select it in settings and enter the server address and
-  an API key.
-
-`llama.cpp` is planned as an additional provider option.
-
-You pick the provider in the settings window. When a remote (non-local) server is
-configured, the app warns you that your text will be sent there.
-
-## Configuration
-
-The settings UI stores:
-
-- provider (Ollama or OpenAI-compatible)
-- server address (endpoint)
-- API key (for OpenAI-compatible providers)
-- model name (type it in, or pick from the server's model list via the dropdown next to the field)
-- default rewrite style
-
-The native app stores its config at `~/.config/gwriteassistant/config.toml`. The Flatpak
-stores a separate copy at
-`~/.var/app/io.github.inogo.GwriteAssistant/config/gwriteassistant/config.toml`.
-Note that the API key is saved in plain text in that file.
-
-Example defaults:
-
-- Provider: `ollama`
-- Endpoint: `http://localhost:11434`
-- Model: `mistral:latest`
-- Default style: `clarity`
-
-## Flatpak (local install)
-
-To build a user Flatpak for your own machines (install here, copy a bundle elsewhere),
-see [flatpak/README.md](flatpak/README.md). That covers installing `flatpak` and
-`flatpak-builder` on the host, runtimes, the build command, bundling for another PC, and
-how to reach a host Ollama instance from the sandbox.
-
-Quick start from the repository root (after host tools and runtimes — see
-[flatpak/README.md](flatpak/README.md)):
+Quick start from the repository root:
 
 ```bash
 # Fedora example: sudo dnf install flatpak flatpak-builder
@@ -223,9 +139,7 @@ make flatpak
 make flatpak-run
 ```
 
-### Keyboard shortcut (Flatpak)
-
-The app does not register a global shortcut itself. Add one in GNOME:
+#### Keyboard shortcut (Flatpak)
 
 1. Open **Settings → Keyboard → Keyboard Shortcuts → Custom Shortcuts**.
 2. Click **Add** and set a name, for example `Gwrite Assistant`.
@@ -237,8 +151,6 @@ The app does not register a global shortcut itself. Add one in GNOME:
 
 4. Assign a key combination (for example **Super+Shift+R**). Avoid combos already used by other apps.
 
-To use it: select text in any app, press your shortcut, then edit or rewrite in the popup. The app reads the primary selection first, then the clipboard.
-
 If you installed the Flatpak with `--user`, `flatpak run` still works; you do not need a different command.
 
 To uninstall the Flatpak:
@@ -247,61 +159,86 @@ To uninstall the Flatpak:
 flatpak uninstall --user io.github.inogo.GwriteAssistant
 ```
 
-Add `--delete-data` if you also want to remove the Flatpak settings. Full cleanup,
-including build leftovers, is in [flatpak/README.md](flatpak/README.md).
+Add `--delete-data` if you also want to remove the Flatpak settings. Full cleanup, including build leftovers, is in [flatpak/README.md](flatpak/README.md).
 
-Desktop metadata lives under `data/` (`*.desktop`, `*.metainfo.xml`, icons).
+## How The Rewrite Flow Works
 
-## Version And Changelog
+- The app tries the primary selection first and falls back to the regular clipboard if unavailable.
+- It pre-fills the rewrite window when text is found and starts rewriting automatically.
+- You can edit the text directly in the popup, choose a style (`clarity`, `formal`, `friendly`, `shorter`, `grammar`), and click **Rewrite** or press `Ctrl+Enter`. Changing the style triggers a new rewrite.
+- The rewrite appears live in the result panel as the model generates it. **Copy** stays disabled until the rewrite finishes.
+- While a rewrite is running, **Rewrite** becomes **Cancel**. Cancel stops the request, clears the result, and lets you edit the text again. Picking a different style cancels the current rewrite and starts a new one. Closing the window also stops an in-flight rewrite.
+- **Copy** copies the result to the clipboard and shows a desktop notification.
 
-The app version lives in `Cargo.toml`. The settings header, `--version`, and
-AppStream metadata all read from that value (directly or through `make bump`).
+If no selection is available, copy the text first and try again.
 
-See what changed in [CHANGELOG.md](CHANGELOG.md):
+## Providers & Configuration
+
+The settings window (`gwrite-assistant`) stores:
+
+- **Provider**: Ollama (default) or OpenAI-compatible
+- **Server address**: base endpoint URL (defaults to `http://localhost:11434`)
+- **API key**: for OpenAI-compatible providers
+- **Model**: type a model name, or pick from the server’s `/v1/models` list via the dropdown button
+- **Default rewrite style**: defaults to `clarity`
+
+Config file locations:
+
+- Native install: `~/.config/gwriteassistant/config.toml`
+- Flatpak: `~/.var/app/io.github.inogo.GwriteAssistant/config/gwriteassistant/config.toml`
+
+Note that the API key is saved in plain text in that file.
+
+### Provider details
+
+- **Ollama** (default) — local, no API key. Rewrites prefer Ollama's native `/api/chat` endpoint so the app can cap the context window and turn thinking off, falling back to `/v1/chat/completions` if that path is unavailable. Model listing uses `/v1/models`. Before each rewrite, the app unloads models it used earlier in this session so switching models does not keep several copies resident; models loaded by other apps are left alone.
+- **OpenAI-compatible** — any server that speaks `/v1/chat/completions` (OpenAI, OpenRouter, vLLM, etc.). Select it in settings and enter your server address and API key.
+
+## Development
+
+Run from the repository root without installing:
 
 ```bash
-make changelog
-make version
+make run        # open the settings window (cargo run)
+make rewrite    # open the rewrite-selection popup (cargo run -- --rewrite-selection)
+make check      # cargo fmt --check, clippy -D warnings, and cargo test
+make help       # list all Makefile targets
 ```
 
-To prepare a release:
-
-1. Write the user-facing notes under `## [Unreleased]` in `CHANGELOG.md`.
-2. Run `make bump NEW_VERSION=0.2.0` (use the next version number).
-3. Rebuild or reinstall so the running app picks up the new version.
-
-`make bump` updates `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, and
-`data/io.github.inogo.GwriteAssistant.metainfo.xml`.
-
-## Development Commands
-
-List every helper:
+Without Make:
 
 ```bash
-make help
-```
-
-Format, lint, and test:
-
-```bash
-make check
-```
-
-The same checks without Make:
-
-```bash
-cargo fmt
+cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
+### Version and changelog
+
+The app version lives in `Cargo.toml`. The settings header, `--version`, and AppStream metadata all read from that value (directly or through `make bump`). See [CHANGELOG.md](CHANGELOG.md) for release notes:
+
+```bash
+make version
+make changelog
+```
+
+To prepare a release:
+
+1. Write user-facing notes under `## [Unreleased]` in `CHANGELOG.md`.
+2. Run `make bump NEW_VERSION=0.2.0` (updates `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, and `data/io.github.inogo.GwriteAssistant.metainfo.xml`).
+3. Rebuild or reinstall so the running app picks up the new version.
+
 ## Project Layout
 
 ```text
+.github/               CI workflow, issue templates, and PR template
 CHANGELOG.md           release notes
+CONTRIBUTING.md        contributor guide
 GLOSSARY.md            domain terms
 Makefile               build, install, Flatpak, and version helpers
-docs/adr/              architecture decision records
+docs/
+  adr/                 architecture decision records
+  screenshots/         application screenshots
 scripts/
   bump-version.py      stamps a new version across project files
 src/
@@ -328,28 +265,27 @@ src/
 data/
   io.github.inogo.GwriteAssistant.desktop
   io.github.inogo.GwriteAssistant.metainfo.xml
-  icons/hicolor/       application icons
+  icons/               SVG source and hicolor PNG application icons
 flatpak/
   io.github.inogo.GwriteAssistant.yml
   README.md            local Flatpak build instructions
 ```
 
-## Design Constraints
+## Roadmap
 
-- Keep user text local by default.
-- Do not log selected text.
-- Prefer simple architecture over clever abstractions.
-- Treat Wayland text injection as out of scope for the MVP.
-- Keep the core logic testable and the GTK UI relatively thin.
+Planned or under consideration:
 
-## Next Good Steps
+- `llama.cpp` provider option
+- Global shortcut registration through desktop portals
+- Flathub publication
+- Direct text replacement in other apps (currently out of scope in favor of clipboard copy)
 
-- Add a GNOME custom keyboard shortcut for `gwrite-assistant --rewrite-selection`
-- Improve XML tag failure handling when a model returns malformed output
-- Add a fake-client integration test for the rewrite pipeline
+## Contributing
 
-## Agent Documentation
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions, checks, and project conventions.
 
-If you are working on this project as an AI coding agent, also read `AGENTS.md`.
-Domain terms live in `GLOSSARY.md`. The dual-protocol Ollama decision is recorded
-in `docs/adr/0001-dual-protocol-ollama-transport.md`.
+If you are working on this project with an AI coding agent, see `AGENTS.md`, `GLOSSARY.md`, and `docs/adr/0001-dual-protocol-ollama-transport.md`.
+
+## License
+
+Licensed under the [ISC License](LICENSE).

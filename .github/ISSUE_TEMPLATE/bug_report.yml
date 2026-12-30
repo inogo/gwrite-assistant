@@ -1,0 +1,66 @@
+name: Bug report
+description: Report a crash, unexpected behavior, or UI issue
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please do not include private text or API keys in your report.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear summary of the bug and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Select text in ...
+        2. Run `gwrite-assistant --rewrite-selection`
+        3. ...
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Distribution and GNOME version
+      placeholder: "e.g. Fedora 42, GNOME 48 (Wayland)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Install method
+      options:
+        - Native (`make install`)
+        - Flatpak
+        - Built from source (`cargo run`)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Output of `gwrite-assistant --version` (or from the settings window header).
+      placeholder: "e.g. gwrite-assistant 0.1.0"
+
+  - type: input
+    id: provider
+    attributes:
+      label: AI provider and model
+      placeholder: "e.g. Ollama (mistral:latest) or OpenAI-compatible (OpenRouter)"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Additional context or logs
+      description: Terminal output (`RUST_LOG=info gwrite-assistant ...`), screenshots, or anything else helpful.
